@@ -97,8 +97,8 @@ class SqlSandbox
     private function execute(string $body, float $timeout): array
     {
         $process = new Process(
-            [$this->php(), '-d', 'memory_limit=128M', resource_path('sandbox/sql-runner.php')],
-            null,
+            [$this->php(), '-d', 'memory_limit=128M', 'sql-runner.php'],
+            resource_path('sandbox'),
             $this->childEnv(),
         );
         $process->setInput(json_encode(['sql' => $body, 'max_rows' => self::MAX_ROWS, 'heap_bytes' => self::HEAP_BYTES], JSON_UNESCAPED_UNICODE));
