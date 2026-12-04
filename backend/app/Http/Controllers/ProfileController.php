@@ -27,7 +27,6 @@ class ProfileController extends Controller
         if ($user->isAdmin()) {
             // У администратора в кабинете только имя и пароль
             $stats = [];
-            $appData = [];
         } elseif ($user->isTeacher()) {
             $stats = [
                 ['Материалов', Material::where('course_id', $course->id)->count()],
@@ -35,12 +34,10 @@ class ProfileController extends Controller
                 ['Одобрено вопросов', Question::where('course_id', $course->id)->where('status', 'approved')->count()],
                 ['Тестов', Test::where('course_id', $course->id)->count()],
                 ['Сданных попыток', Attempt::whereHas('test', fn ($t) => $t->where('course_id', $course->id))->where('status', '!=', 'in_progress')->count()],
-                ['Ответов ждут проверки', Review::where('status', 'pending')->count()],
+                ['Ответов ждут вашей оценки', Review::where('status', 'pending')->count()],
             ];
-            $appData = $this->data->teacher([]);
         } else {
             $stats = [];
-            $appData = $this->data->student();
         }
 
         $attempts = $user->isTeacher() || $user->isAdmin() ? collect() : Attempt::with('test')->where('user_id', $user->id)
@@ -53,7 +50,6 @@ class ProfileController extends Controller
             'course' => $course,
             'stats' => $stats,
             'attempts' => $attempts,
-            'appData' => $appData,
         ]);
     }
 

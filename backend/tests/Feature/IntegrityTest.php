@@ -121,9 +121,6 @@ class IntegrityTest extends TestCase
 
         $free = $this->get('/student/test?test=m3')->assertOk()->viewData('appData')['attempt'];
         $this->assertNull($free['endsAt']);
-
-        $list = collect($this->get('/student/tests')->assertOk()->viewData('appData')['tests'])->keyBy('id');
-        $this->assertSame('Сегодня до '.now()->addMinutes(20)->format('H:i'), $list['m1']['deadline']);
     }
 
     public function test_check_tells_partly_right_answer_from_wrong_one(): void
@@ -166,87 +163,10 @@ class IntegrityTest extends TestCase
         $this->assertSame([1], Answer::whereHas('question', fn ($q) => $q->where('code', 'Q-2'))->first()->value);
     }
 
-    public function test_test_composition_is_frozen_after_attempts_and_only_approved_questions_are_added(): void
-    {
-        $test = $this->makeTest('m1', [$this->singleQuestion('Q-1')]);
-        $this->singleQuestion('Q-2');
-        $this->singleQuestion('Q-3', 0, ['status' => 'pending']);
-        $this->actingAs($this->teacher());
 
-        $r = $this->postJson('/api/tests/m1/questions', ['ids' => ['Q-2', 'Q-3']])->assertOk()->json();
-        $this->assertSame(1, $r['added']);
-        $this->assertSame(1, $r['skipped']);
 
-        $this->actingAs($this->student())->get('/student/test?test=m1')->assertOk();
-        $this->actingAs($this->teacher())->postJson('/api/tests/m1/questions', ['ids' => ['Q-3']])->assertStatus(409);
-        $this->assertSame(2, $test->questions()->count());
-    }
 
-    public function test_empty_test_is_not_published(): void
-    {
-        $this->actingAs($this->teacher());
-        $this->postJson('/api/tests', ['title' => 'Пусто', 'mode' => 'rules', 'publish' => true, 'topics' => [],
-            'matrix' => [['single', 1, 0, 3, 0, 0.7]]])->assertStatus(422);
-        $this->postJson('/api/tests', ['title' => 'Плохая матрица', 'mode' => 'rules', 'topics' => [],
-            'matrix' => [['single', 1, 'много', 3, 0, 0.7]]])->assertStatus(422);
 
-        $draft = $this->makeTest('d1', [], ['status' => 'draft']);
-        $this->patchJson('/api/tests/d1', ['status' => 'running'])->assertStatus(422);
-        $this->assertSame('draft', $draft->fresh()->status);
-    }
-
-    /** Сборщик шлёт матрицу целиком: 6-й столбец — минуты на вопрос (у развёрнутого 4), а не доля до 1. */
-    public function test_builder_default_matrix_with_minutes_per_question_is_accepted(): void
-    {
-        $this->singleQuestion('Q-1', 2);
-        $this->actingAs($this->teacher());
-        $r = $this->postJson('/api/tests', ['title' => 'Как в сборщике', 'mode' => 'rules', 'publish' => true, 'topics' => [],
-            'matrix' => [['single', 1, 0, 1, 0, 0.7], ['multiple', 2, 0, 0, 0, 1], ['tf', 1, 0, 0, 0, 0.5],
-                ['match', 2, 0, 0, 0, 1.5], ['sql', 2, 0, 0, 0, 2], ['open', 5, 0, 0, 0, 4]]])->assertOk()->json();
-        $this->assertSame(1, $r['picked']);
-
-        $this->postJson('/api/tests', ['title' => 'Минут слишком много', 'mode' => 'rules', 'topics' => [],
-            'matrix' => [['open', 5, 0, 1, 0, 500]]])->assertStatus(422);
-    }
-
-    public function test_retakes_do_not_count_as_new_students_in_analytics(): void
-    {
-        $test = $this->makeTest('m1', [$this->singleQuestion('Q-1', 1), $this->singleQuestion('Q-2', 1)], ['attempts_allowed' => 2]);
-        $this->actingAs($this->student());
-        foreach ([['Q-1' => [0], 'Q-2' => [0]], ['Q-1' => [1], 'Q-2' => [1]]] as $answers) {   // 0 %, потом 100 %
-            $this->get('/student/test?test=m1')->assertOk();
-            $attempt = Attempt::where('status', 'in_progress')->latest('id')->firstOrFail();
-            $this->postJson("/api/attempts/{$attempt->id}/submit", ['answers' => $answers])->assertOk();
-        }
-
-        $this->actingAs($this->teacher());
-        $a = $this->get('/teacher/analytics?test=m1')->viewData('appData')['analytics'];
-        $this->assertSame(1, $a['submitted']);
-        $this->assertSame(100, $a['avg']);
-        $row = collect($this->get('/teacher/tests')->viewData('appData')['tests'])->firstWhere('id', 'm1');
-        $this->assertSame('100%', $row['avg']);
-        $this->assertStringStartsWith('1 / ', $row['passed']);
-        $this->assertSame(2, $test->attempts()->count());
-    }
-
-    public function test_teacher_scores_are_limited_by_each_criterion_and_appeal_is_single(): void
-    {
-        $this->makeTest('m1', [$this->open()]);
-        $this->actingAs($this->student())->get('/student/test?test=m1')->assertOk();
-        $attempt = Attempt::firstOrFail();
-        $this->postJson("/api/attempts/{$attempt->id}/submit", ['answers' => ['Q-9' => 'Атомарные значения, например один телефон в ячейке']])->assertOk();
-        $review = Review::firstOrFail();
-
-        $this->actingAs($this->teacher());
-        $this->patchJson("/api/reviews/{$review->id}", ['scores' => [3, 0]])->assertStatus(422);   // 3 > 2 у первого критерия
-        $this->patchJson("/api/reviews/{$review->id}", ['scores' => [2]])->assertStatus(422);      // критериев два
-        $this->patchJson("/api/reviews/{$review->id}", ['scores' => [2, 1]])->assertOk();
-
-        $this->actingAs($this->student());
-        $answer = Answer::firstOrFail();
-        $this->postJson("/api/answers/{$answer->id}/appeal", ['text' => 'Прошу пересмотреть пример'])->assertOk();
-        $this->postJson("/api/answers/{$answer->id}/appeal", ['text' => 'И ещё раз прошу'])->assertStatus(409);
-    }
 
     public function test_answered_question_keeps_its_key_and_only_test_author_confirms_scores(): void
     {

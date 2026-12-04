@@ -12,6 +12,7 @@
 @vite(array_filter(['resources/css/app.css', 'resources/js/app.js', isset($script) ? 'resources/js/pages/'.$script.'.js' : null]))
 </head>
 <body>
+<div class="lg-bg" aria-hidden="true"></div>
 @yield('header')
 
 @yield('content')

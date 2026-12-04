@@ -126,13 +126,13 @@ class PilotLoadTest extends TestCase
     public function test_pages_do_not_grow_queries_with_number_of_students_and_tests(): void
     {
         $course = Course::firstOrFail();
-        $groups = collect(range(1, 8))->map(fn ($i) => Group::create(['course_id' => $course->id, 'name' => 'Пилот '.$i, 'invite_code' => 'pilotcode'.$i]));
+        $groups = collect(range(1, 8))->map(fn ($i) => Group::create(['course_id' => $course->id, 'user_id' => $this->teacher()->id, 'name' => 'Пилот '.$i, 'invite_code' => 'pilotcode'.$i]));
         foreach ($groups as $g) {
             $this->students(25, $g);
         }
         $questions = collect(range(1, 60))->map(fn ($i) => $this->singleQuestion('Q-'.$i));
         foreach (range(1, 20) as $i) {
-            $t = Test::create(['code' => 't'.$i, 'course_id' => $course->id, 'title' => 'Тест '.$i, 'status' => 'running', 'audience' => 'groups', 'minutes' => 45, 'attempts_allowed' => 2]);
+            $t = Test::create(['code' => 't'.$i, 'course_id' => $course->id, 'user_id' => $this->teacher()->id, 'title' => 'Тест '.$i, 'status' => 'running', 'audience' => 'groups', 'minutes' => 45, 'attempts_allowed' => 2]);
             $t->groups()->attach($groups[$i % 8]->id);
             $t->questions()->attach($questions->slice($i, 10)->mapWithKeys(fn ($q, $k) => [$q->id => ['position' => $k]])->all());
             // Сдачи: каждый студент группы прошёл тест
@@ -144,12 +144,12 @@ class PilotLoadTest extends TestCase
         $student = User::where('group_id', $groups[1]->id)->first();
 
         $budgets = [
-            [$this->teacher(), '/teacher/tests', 15],
-            [$this->teacher(), '/teacher/dashboard', 20],
-            [$this->teacher(), '/teacher/analytics?test=t1', 30],
-            [$this->teacher(), '/teacher/gradebook?group='.$groups[1]->id, 15],
-            [$this->teacher(), '/teacher/groups', 10],
-            [$this->teacher(), '/teacher/analytics', 20],
+            [$this->teacher(), '/teacher', 20],
+            [$this->teacher(), '/teacher/tests/t1', 20],
+            [$this->teacher(), '/teacher/tests/t1/analytics', 25],
+            [$this->teacher(), '/teacher/tests/t1/settings', 20],
+            [$this->teacher(), '/teacher/journal', 20],
+            [$this->teacher(), '/teacher/journal/groups', 15],
             [$student, '/student/tests', 15],
             [$student, '/student/results', 15],
         ];

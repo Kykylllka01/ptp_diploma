@@ -103,7 +103,7 @@
     var headers = { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': csrf() };
     var opts = { method: method, headers: headers, credentials: 'same-origin' };
     if (body instanceof FormData) opts.body = body;
-    else if (body !== undefined) { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    else if (body !== undefined && body !== null && method !== 'GET' && method !== 'HEAD') { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
     return fetch('/api/' + path, opts).catch(function (e) {
       // Запрос не дошёл до сервера: пропала сеть или сервер выключен — говорим об этом, а не молчим
       if (!quiet) toast('Нет связи с сервером. Проверьте интернет и повторите действие', true);
@@ -772,4 +772,546 @@
     sortBy: sortBy, sortTh: sortTh, nextSort: nextSort, filterTabs: filterTabs, recall: recall, remember: remember,
     fileIcon: fileIcon, num: num, copyText: copyText, doneRows: doneRows, owner: owner
   };
+})();
+
+/* ==========================================================================
+   2.0 — общие детали нового интерфейса: иконки макета, значки типов вопросов,
+   уведомления и меню профиля в шапке, переключатели «раскрыть».
+   ========================================================================== */
+(function () {
+  'use strict';
+  var A = window.App, esc = A.esc;
+
+  var P = {
+    bell: 'M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9|M10.3 21a1.94 1.94 0 0 0 3.4 0',
+    back: 'M15 6l-6 6 6 6',
+    chev: 'M9 6l6 6-6 6',
+    down: 'M6 9l6 6 6-6',
+    eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z|M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+    link: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1|M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1',
+    analytics: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+    list: 'M9 6h11M9 12h11M9 18h11|M4 6h.01M4 12h.01M4 18h.01',
+    sliders: 'M4 7h10M18 7h2M4 17h4M12 17h8|M16 5v4M10 15v4',
+    close: 'M6 6l12 12M18 6L6 18',
+    trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
+    plus: 'M12 5v14M5 12h14',
+    check: 'M5 12.5l4.5 4.5L19 7.5',
+    sparkle: 'M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8Z|M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z',
+    pencil: 'M4 20l1-4L16 5l3 3L8 19Z|M14 7l3 3',
+    folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',
+    doc: 'M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z|M9 9h6M9 13h6M9 17h3',
+    search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Z|M20 20l-3.5-3.5',
+    clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z|M12 7v5l3 2',
+    users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z|M2 21a7 7 0 0 1 14 0|M17 3.5a4 4 0 0 1 0 7.5|M22 21a7 7 0 0 0-4-6.3',
+    table: 'M3 5h18v14H3Z|M3 10h18M9 10v9',
+    exportIn: 'M4 12h12M12 7l5 5-5 5|M20 5v14',
+    copy: 'M9 9h11v11H9Z|M5 15H4V4h11v1',
+    upload: 'M12 16V4M7 9l5-5 5 5|M4 20h16',
+    download: 'M12 4v11M7 10l5 5 5-5|M4 20h16',
+    image: 'M4 5h16v14H4Z|M8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z|M20 16l-5-5-9 8',
+    shuffle: 'M16 3h5v5|M4 20L21 3|M21 16v5h-5|M15 15l6 6|M4 4l5 5',
+    grid: 'M4 4h7v7H4Z|M13 4h7v7h-7Z|M4 13h7v7H4Z|M13 13h7v7h-7Z',
+    shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6Z|M12 8v4M12 16h.01',
+    trend: 'M3 17l6-6 4 4 8-8|M15 7h6v6',
+    logout: 'M15 4h4v16h-4|M10 8l-4 4 4 4|M6 12h10',
+    user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z|M4 21a8 8 0 0 1 16 0',
+    filter: 'M3 5h18l-7 8v6l-4 2v-8Z',
+    checkbox: 'M4 4h16v16H4Z|M8 12l3 3 5-6',
+    alert: 'M12 3l10 18H2Z|M12 10v4M12 17h.01',
+    info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z|M12 11v5M12 8h.01',
+    dots: 'M5 12h.01M12 12h.01M19 12h.01',
+    drag: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
+    refresh: 'M20 11a8 8 0 1 0-2.3 5.7|M20 4v7h-7',
+    play: 'M7 4l13 8-13 8Z',
+    flag: 'M5 21V4M5 4h12l-2 4 2 4H5'
+  };
+  function ic(name, size, stroke) {
+    var d = P[name] || P.dots, s = size || 18;
+    return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (stroke || 1.9) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+      d.split('|').map(function (p) { return '<path d="' + p + '"/>'; }).join('') + '</svg>';
+  }
+
+  // Типы вопросов: значок и цвета, как в макете
+  var TYPES = {
+    single: { label: 'Один верный', full: 'Один верный ответ', d: 'M21 12a9 9 0 1 1-18 0a9 9 0 0 1 18 0Z|M15 12a3 3 0 1 1-6 0a3 3 0 0 1 6 0Z', ink: '#0072BC', bg: '#E1F2FB', tip: 'Студент выбирает один вариант из нескольких' },
+    multiple: { label: 'Несколько верных', full: 'Несколько верных', d: 'M3 4h7v7H3Z|M3 13h7v7H3Z|M4.8 7.6l1.5 1.5 2.4-2.6|M4.8 16.6l1.5 1.5 2.4-2.6|M14 7.5h7|M14 16.5h7', ink: '#5B3BA8', bg: '#EFE8FB', tip: 'Нужно отметить все верные варианты' },
+    tf: { label: 'Верно / неверно', full: 'Верно / неверно', d: 'M2 12.5l3.5 3.5L12 9|M15 9l6 6|M21 9l-6 6', ink: '#1F6B45', bg: '#E2F3EA', tip: 'Утверждение, которое нужно оценить' },
+    match: { label: 'Сопоставление', full: 'Сопоставление', d: 'M7 6a2 2 0 1 1-4 0a2 2 0 0 1 4 0Z|M7 18a2 2 0 1 1-4 0a2 2 0 0 1 4 0Z|M21 6a2 2 0 1 1-4 0a2 2 0 0 1 4 0Z|M21 18a2 2 0 1 1-4 0a2 2 0 0 1 4 0Z|M7 6.8L17 17.2|M7 17.2L17 6.8', ink: '#8A5300', bg: '#FFF1DC', tip: 'Соединить понятия и определения' },
+    sql: { label: 'SQL-запрос', full: 'SQL-запрос', d: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z|M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6|M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', ink: '#0B2E4F', bg: '#E8EDF3', tip: 'Запрос выполняется на учебной базе и сравнивается с эталоном' },
+    open: { label: 'Развёрнутый', full: 'Развёрнутый ответ', d: 'M4 5h12|M4 9h12|M4 13h6|M13 20l.8-3.2L19.5 11l2.5 2.5-5.7 5.7Z', ink: '#A3201A', bg: '#FDE8E6', tip: 'Свободный ответ, ИИ оценивает по критериям' }
+  };
+  var TYPE_ORDER = ['single', 'multiple', 'tf', 'match', 'sql', 'open'];
+  function typeIcon(type, big) {
+    var t = TYPES[type] || TYPES.single;
+    return '<span class="ticon' + (big ? ' ticon--lg' : '') + '" style="background:' + t.bg + ';color:' + t.ink + '"><svg width="' + (big ? 20 : 16) + '" height="' + (big ? 20 : 16) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      t.d.split('|').map(function (p) { return '<path d="' + p + '"/>'; }).join('') + '</svg></span>';
+  }
+  var DIFF = { easy: 'Лёгкий', medium: 'Средний', hard: 'Сложный' };
+  function diffDot(d) { return d && DIFF[d] ? '<span class="dotl d-' + d + '">' + DIFF[d] + '</span>' : ''; }
+  function pts(n) { return n + ' ' + A.plural(Math.round(Number(String(n).replace(',', '.'))) || 0, 'балл', 'балла', 'баллов'); }
+
+  // Обложка теста: картинка или мягкий цвет со значком документа
+  function coverStyle(c) {
+    if (!c) return '';
+    return c.image ? 'background-image:url(\'' + esc(c.image) + '\');background-color:' + c.bg : 'background:' + c.bg;
+  }
+  function stateChip(state, label) {
+    return '<span class="chip chip-state--' + esc(state) + '">' + esc(label) + '</span>';
+  }
+
+  /* ---------- Окно 2.0: произвольная разметка, закрытие по Esc и фону ---------- */
+  function sheet(opts) {
+    var d = document.createElement('dialog');
+    d.className = 'modal ' + (opts.size ? 'modal--' + opts.size : 'modal--md');
+    d.setAttribute('aria-label', opts.title || '');
+    d.innerHTML = '<div class="mx">' +
+      (opts.title != null ? '<div class="mx__head"><div class="grow">' + (opts.eyebrow ? '<div class="eyebrow">' + esc(opts.eyebrow) + '</div>' : '') + '<h2>' + esc(opts.title) + '</h2>' + (opts.sub ? '<div class="sub">' + opts.sub + '</div>' : '') + '</div>' +
+        '<button type="button" class="iconbtn iconbtn--plain" data-x aria-label="Закрыть">' + ic('close') + '</button></div>' : '') +
+      '<div class="mx__body">' + (opts.body || '') + '</div>' +
+      (opts.foot ? '<div class="mx__foot">' + opts.foot + '</div>' : '') + '</div>';
+    document.body.appendChild(d);
+    var closed = false, onClose = opts.onClose;
+    function close(v) {
+      if (closed) return; closed = true;
+      d.close(); d.remove();
+      if (onClose) onClose(v);
+    }
+    d.addEventListener('cancel', function (e) { e.preventDefault(); close(); });
+    var down = false;
+    d.addEventListener('mousedown', function (e) { down = e.target === d; });
+    d.addEventListener('click', function (e) {
+      if (e.target === d && down) close();
+      if (e.target.closest('[data-x]')) close();
+    });
+    d.showModal();
+    var api = {
+      el: d, close: close,
+      $: function (s) { return d.querySelector(s); },
+      $$: function (s) { return Array.prototype.slice.call(d.querySelectorAll(s)); },
+      body: function (html) { d.querySelector('.mx__body').innerHTML = html; },
+      foot: function (html) { var f = d.querySelector('.mx__foot'); if (f) f.innerHTML = html; }
+    };
+    if (opts.init) opts.init(api);
+    return api;
+  }
+
+  /* ---------- Попапы шапки ---------- */
+  var openPop = null;
+  function closePop() {
+    if (!openPop) return;
+    openPop.pop.hidden = true;
+    openPop.btn.setAttribute('aria-expanded', 'false');
+    openPop = null;
+  }
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-pop]');
+    if (btn) {
+      var pop = document.getElementById(btn.getAttribute('data-pop'));
+      var same = openPop && openPop.btn === btn;
+      closePop();
+      if (same || !pop) return;
+      pop.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      openPop = { btn: btn, pop: pop };
+      if (pop.id === 'notif') loadNotifications();
+      return;
+    }
+    if (openPop && !openPop.pop.contains(e.target)) closePop();
+    if (e.target.closest('[data-pop-close]')) closePop();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && openPop) { var b = openPop.btn; closePop(); b.focus(); }
+  });
+
+  var NI = {
+    generated: ['sparkle', '#EFE8FB', '#5B3BA8'], failed: ['alert', '#FDE8E6', '#A3201A'],
+    closing: ['clock', '#FDE8E6', '#C42B1C'], all: ['checkbox', '#E1F2FB', '#0072BC'],
+    transfer: ['exportIn', '#E2F3EA', '#1F6B45'], review: ['pencil', '#FFF1DC', '#8A5300']
+  };
+  function setBadge(n) {
+    var b = document.querySelector('.bell__n');
+    if (!b) return;
+    b.textContent = n > 9 ? '9+' : n;
+    b.hidden = !n;
+  }
+  function loadNotifications() {
+    var list = document.getElementById('notif-list');
+    if (!list) return;
+    list.innerHTML = '<div class="notif__empty"><span class="spin spin--dark" style="display:inline-block"></span></div>';
+    A.api('GET', 'notifications', null, true).then(function (r) {
+      setBadge(r.unread);
+      if (!r.items.length) { list.innerHTML = '<div class="notif__empty">Новых событий нет. Здесь появятся готовые генерации, сроки тестов и баллы для Модеуса.</div>'; return; }
+      list.innerHTML = r.items.map(function (n) {
+        var k = NI[n.kind] || NI.generated;
+        return '<div class="ni' + (n.unread ? ' is-unread' : '') + '">' +
+          '<span class="ni__icon" style="background:' + k[1] + ';color:' + k[2] + '">' + ic(k[0], 17) + '</span>' +
+          '<div class="ni__body"><div class="ni__title">' + (n.unread ? '<span style="color:#0072BC">●</span> ' : '') + esc(n.title) + '</div>' +
+          '<div class="ni__text">' + esc(n.text) + '</div><div class="ni__ago" style="margin-top:4px">' + esc(n.ago || '') + '</div></div>' +
+          (n.action ? '<a class="btn btn--xs ' + (n.unread ? 'btn--primary' : 'btn--soft') + '" style="align-self:center" href="' + esc(n.action[1]) + '">' + esc(n.action[0]) + '</a>' : '') +
+        '</div>';
+      }).join('');
+    }).catch(function () { list.innerHTML = '<div class="notif__empty">Не удалось загрузить уведомления</div>'; });
+  }
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('[data-read-all]')) return;
+    A.api('POST', 'notifications/read', {}, true).then(function () {
+      setBadge(0);
+      A.$$('.ni.is-unread').forEach(function (el) {
+        el.classList.remove('is-unread');
+        var dot = el.querySelector('.ni__title span'); if (dot) dot.remove();
+        var b = el.querySelector('.btn--primary'); if (b) { b.classList.remove('btn--primary'); b.classList.add('btn--soft'); }
+      });
+    });
+  });
+
+  // Копировать: <button data-copy-text="...">
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-copy-text]');
+    if (!b) return;
+    A.copyText(b.getAttribute('data-copy-text')).then(function () { A.toast(b.getAttribute('data-copy-done') || 'Скопировано'); },
+      function () { A.toast('Не удалось скопировать — выделите текст и нажмите Ctrl+C', true); });
+  });
+
+  // Запрос с файлом (FormData): тот же CSRF и разбор ошибок, что у A.api
+  function upload(path, formData) {
+    return fetch('/api/' + path, {
+      method: 'POST', credentials: 'same-origin', body: formData,
+      headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': A.csrf(), 'X-Requested-With': 'XMLHttpRequest' }
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (r.ok) return data;
+        var first = data && data.errors ? Object.keys(data.errors).map(function (k) { return data.errors[k][0]; })[0] : null;
+        var msg = first || data.message || 'Не удалось загрузить файл';
+        A.toast(msg, true);
+        var err = new Error(msg); err.status = r.status; err.data = data; throw err;
+      });
+    });
+  }
+
+  function debounce(fn, ms) {
+    var t;
+    return function () { var a = arguments, self = this; clearTimeout(t); t = setTimeout(function () { fn.apply(self, a); }, ms); };
+  }
+
+  Object.assign(A, {
+    ic: ic, P: P, TYPES: TYPES, TYPE_ORDER: TYPE_ORDER, typeIcon: typeIcon, DIFF: DIFF, diffDot: diffDot, pts: pts,
+    coverStyle: coverStyle, stateChip: stateChip, sheet: sheet, upload: upload, debounce: debounce, setBadge: setBadge
+  });
+})();
+
+/* ==========================================================================
+   Редактор вопроса (2.0): один и тот же в ручной сборке теста и в карточке вопроса.
+   A.qeditor(box, вопрос, { onChange }) → { get() — данные для PATCH /api/questions/{id}, error() — что не заполнено }
+   ========================================================================== */
+(function () {
+  'use strict';
+  var A = window.App, esc = A.esc, ic = A.ic;
+  var LET = 'АБВГДЕЖЗИК';
+
+  function splitPair(t) {
+    t = String(t || '');
+    var m = t.match(/^(.*?)\s*—\s*(.*)$/s);
+    return m ? [m[1].trim(), m[2].trim()] : [t.trim(), ''];
+  }
+
+  function qeditor(box, src, opts) {
+    opts = opts || {};
+    var q = JSON.parse(JSON.stringify(src));
+    q.options = q.options || [];
+    q.criteria = q.criteria || [];
+    var showExpl = !!q.explanation;
+    var locked = !!q.answered;   // на вопрос отвечали: ключ, тип и баллы не меняются
+
+    function changed() { if (opts.onChange) opts.onChange(); }
+
+    function optionsHtml() {
+      if (q.type === 'match') {
+        return '<div><span class="lbl2">Пары — понятие и его определение</span><div class="qed" style="gap:8px">' +
+          q.options.map(function (o, i) {
+            var p = splitPair(o.text);
+            return '<div class="opt-ed" style="gap:8px"><span class="mono small muted">' + (i + 1) + '</span>' +
+              '<input type="text" data-pair="' + i + '" data-side="0" value="' + esc(p[0]) + '" placeholder="Понятие" aria-label="Понятие ' + (i + 1) + '" style="flex:.8"' + (locked ? ' disabled' : '') + '>' +
+              '<span class="muted">—</span><input type="text" data-pair="' + i + '" data-side="1" value="' + esc(p[1]) + '" placeholder="Определение" aria-label="Определение ' + (i + 1) + '"' + (locked ? ' disabled' : '') + '>' +
+              (q.options.length > 2 && !locked ? '<button type="button" class="iconbtn iconbtn--plain" data-del-opt="' + i + '" aria-label="Убрать пару" style="width:28px;height:28px">' + ic('close', 14) + '</button>' : '') + '</div>';
+          }).join('') + '</div>' +
+          (locked ? '' : '<button type="button" class="linkbtn mt-s" data-add-opt>+ пара</button>') + '</div>';
+      }
+      var multi = q.type === 'multiple', tf = q.type === 'tf';
+      return '<div><span class="lbl2">Варианты <span class="muted" style="font-weight:400">— нажмите на кружок, чтобы отметить ' + (multi ? 'верные' : 'верный') + '</span></span><div class="qed" style="gap:8px">' +
+        q.options.map(function (o, i) {
+          return '<label class="opt-ed' + (o.correct ? ' is-right' : '') + '"><input type="' + (multi ? 'checkbox' : 'radio') + '" name="qe-right" data-right="' + i + '"' + (o.correct ? ' checked' : '') + (locked ? ' disabled' : '') + ' aria-label="Верный вариант ' + LET[i] + '">' +
+            '<span class="mono small muted" style="width:14px">' + (LET[i] || i + 1) + '</span>' +
+            '<input type="text" data-opt="' + i + '" value="' + esc(o.text) + '" placeholder="Вариант ответа"' + (tf || locked ? ' readonly' : '') + '>' +
+            (o.correct ? '<span class="xsmall" style="color:var(--green-text);font-weight:600">верный</span>' : '') +
+            (!tf && !locked && q.options.length > 2 ? '<button type="button" class="iconbtn iconbtn--plain" data-del-opt="' + i + '" aria-label="Убрать вариант" style="width:28px;height:28px">' + ic('close', 14) + '</button>' : '') + '</label>';
+        }).join('') + '</div>' +
+        (!tf && !locked && q.options.length < 10 ? '<button type="button" class="linkbtn mt-s" data-add-opt>+ вариант</button>' : '') + '</div>';
+    }
+
+    function criteriaHtml() {
+      var sum = q.criteria.reduce(function (s, c) { return s + (Number(c[1]) || 0); }, 0);
+      var ok = sum === Number(q.points);
+      return '<div><div class="row" style="justify-content:space-between"><span class="lbl2" style="margin:0">Критерии</span>' +
+        '<span class="xsmall" style="font-weight:700;color:' + (ok ? 'var(--green-text)' : 'var(--red-text)') + '">' + sum + ' из ' + q.points + ' б.' + (ok ? '' : ' — должно совпадать') + '</span></div>' +
+        '<div class="qed mt-s" style="gap:8px">' + q.criteria.map(function (c, i) {
+          return '<div class="crit-ed"><input class="input" data-crit="' + i + '" value="' + esc(c[0]) + '" placeholder="Что должно быть в ответе"' + (locked ? ' disabled' : '') + '>' +
+            '<div class="unit pts"><input class="input" type="number" min="1" max="20" data-critp="' + i + '" value="' + esc(c[1]) + '"' + (locked ? ' disabled' : '') + '><span>б.</span></div>' +
+            (locked ? '' : '<button type="button" class="iconbtn iconbtn--plain" data-del-crit="' + i + '" aria-label="Убрать критерий">' + ic('close', 14) + '</button>') + '</div>';
+        }).join('') + '</div>' +
+        (locked || q.criteria.length >= 8 ? '' : '<button type="button" class="linkbtn mt-s" data-add-crit>+ критерий</button>') + '</div>';
+    }
+
+    function render() {
+      var fix = q.fix && q.options[q.fix.optionIndex] ? q.fix : null;
+      box.innerHTML = '<div class="qed">' +
+        (locked ? '<div class="note note--warn xsmall">На вопрос уже отвечали студенты: можно поправить формулировку и пояснение, а ключ, баллы и критерии — нет.</div>' : '') +
+        (q.flag && q.flag.text ? '<div class="flagnote">' + ic('sparkle', 16) + '<span class="grow"><b>Критик:</b> ' + esc(q.flag.text) + '</span></div>' : '') +
+        '<div><label class="lbl2" for="qe-text">Вопрос</label><textarea id="qe-text" class="textarea textarea--lg" rows="3" placeholder="Сформулируйте вопрос">' + esc(q.text) + '</textarea></div>' +
+        (q.context != null && q.context !== '' ? '<div><label class="lbl2" for="qe-context">Исходные данные <span class="muted" style="font-weight:400">— таблица или схема над вопросом</span></label><textarea id="qe-context" class="textarea mono" rows="3">' + esc(q.context) + '</textarea></div>' : '') +
+        (fix ? '<div class="flagnote" style="align-items:center">' + ic('sparkle', 16) + '<span class="grow">Вариант ' + (LET[fix.optionIndex] || '') + ' → «' + esc(fix.text) + '»</span>' +
+          '<button type="button" class="linkbtn" data-fix="no" style="color:#8A5300">Не нужно</button><button type="button" class="btn btn--xs" data-fix="yes" style="background:#8A5300;border-color:#8A5300;color:#fff">Применить</button></div>' : '') +
+        (['single', 'multiple', 'tf', 'match'].indexOf(q.type) >= 0 ? optionsHtml() : '') +
+        (q.type === 'sql' ? (q.sqlSchema ? '<div class="small muted">Таблицы учебной базы: <span class="mono">' + esc(q.sqlSchema) + '</span></div>' : '') +
+          '<div><label class="lbl2" for="qe-ref">Эталонный запрос</label><textarea id="qe-ref" class="textarea mono" rows="4" placeholder="SELECT …"' + (locked ? ' readonly' : '') + '>' + esc(q.reference || '') + '</textarea></div>' : '') +
+        (q.type === 'open' ? '<div><label class="lbl2" for="qe-ref">Эталонный ответ</label><textarea id="qe-ref" class="textarea" rows="4" placeholder="Что должен написать сильный студент"' + (locked ? ' readonly' : '') + '>' + esc(q.reference || '') + '</textarea></div>' + criteriaHtml() : '') +
+        '<div class="row" style="flex-wrap:wrap;gap:12px;padding-top:12px;border-top:1px solid var(--divider)">' +
+          '<span class="small" style="font-weight:600">Баллы</span><span class="stepper"><button type="button" data-pts="-1" aria-label="Меньше"' + (locked ? ' disabled' : '') + '>−</button><input type="number" id="qe-points" min="1" max="100" value="' + esc(q.points) + '" aria-label="Баллы"' + (locked ? ' readonly' : '') + '><button type="button" data-pts="1" aria-label="Больше"' + (locked ? ' disabled' : '') + '>+</button></span>' +
+          '<label class="small row gap-s">Сложность <select class="select" id="qe-diff" style="min-height:36px;width:auto">' + Object.keys(A.DIFF).map(function (k) { return '<option value="' + k + '"' + (q.difficulty === k ? ' selected' : '') + '>' + A.DIFF[k] + '</option>'; }).join('') + '</select></label>' +
+          (q.type !== 'open' && q.type !== 'sql' && !showExpl ? '<button type="button" class="linkbtn" data-expl>+ пояснение к ответу</button>' : '') +
+        '</div>' +
+        (showExpl && q.type !== 'open' ? '<div><label class="lbl2" for="qe-expl">Пояснение <span class="muted" style="font-weight:400">— студент увидит его в тренировке</span></label><textarea id="qe-expl" class="textarea" rows="2">' + esc(q.explanation || '') + '</textarea></div>' : '') +
+      '</div>';
+    }
+
+    function readInputs() {
+      var t = box.querySelector('#qe-text'); if (t) q.text = t.value;
+      var c = box.querySelector('#qe-context'); if (c) q.context = c.value;
+      var r = box.querySelector('#qe-ref'); if (r) q.reference = r.value;
+      var e = box.querySelector('#qe-expl'); if (e) q.explanation = e.value;
+      var d = box.querySelector('#qe-diff'); if (d) q.difficulty = d.value;
+      var p = box.querySelector('#qe-points'); if (p) q.points = Math.max(1, Math.min(100, parseInt(p.value, 10) || 1));
+    }
+
+    box.addEventListener('input', function (e) {
+      var el = e.target;
+      if (el.hasAttribute('data-opt')) q.options[+el.getAttribute('data-opt')].text = el.value;
+      else if (el.hasAttribute('data-pair')) {
+        var i = +el.getAttribute('data-pair'), p = splitPair(q.options[i].text);
+        p[+el.getAttribute('data-side')] = el.value;
+        q.options[i].text = p[0] + ' — ' + p[1];
+      } else if (el.hasAttribute('data-crit')) q.criteria[+el.getAttribute('data-crit')][0] = el.value;
+      else if (el.hasAttribute('data-critp')) { q.criteria[+el.getAttribute('data-critp')][1] = parseInt(el.value, 10) || 0; refreshCriteriaSum(); }
+      else readInputs();
+      changed();
+    });
+    box.addEventListener('change', function (e) {
+      var el = e.target;
+      if (el.hasAttribute('data-right')) {
+        var i = +el.getAttribute('data-right');
+        if (q.type === 'multiple') q.options[i].correct = el.checked;
+        else q.options.forEach(function (o, k) { o.correct = k === i; });
+        readInputs(); A.keepFocus(render); changed();
+      } else if (el.id === 'qe-points' || el.id === 'qe-diff') { readInputs(); if (q.type === 'open') refreshCriteriaSum(); changed(); }
+    });
+    function refreshCriteriaSum() {
+      readInputs();
+      var focus = document.activeElement && document.activeElement.getAttribute('data-critp');
+      var start = document.activeElement && document.activeElement.selectionStart;
+      render();
+      if (focus != null) { var f = box.querySelector('[data-critp="' + focus + '"]'); if (f) { f.focus(); try { f.setSelectionRange(start, start); } catch (x) { /* number */ } } }
+    }
+    box.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      readInputs();
+      if (b.hasAttribute('data-add-opt')) { q.options.push({ text: q.type === 'match' ? ' — ' : '', correct: false }); render(); var ins = box.querySelectorAll(q.type === 'match' ? '[data-side="0"]' : '[data-opt]'); if (ins.length) ins[ins.length - 1].focus(); }
+      else if (b.hasAttribute('data-del-opt')) { q.options.splice(+b.getAttribute('data-del-opt'), 1); if (q.type !== 'multiple' && q.type !== 'match' && !q.options.some(function (o) { return o.correct; }) && q.options[0]) q.options[0].correct = true; render(); }
+      else if (b.hasAttribute('data-add-crit')) { q.criteria.push(['', 1]); render(); var cs = box.querySelectorAll('[data-crit]'); cs[cs.length - 1].focus(); }
+      else if (b.hasAttribute('data-del-crit')) { q.criteria.splice(+b.getAttribute('data-del-crit'), 1); render(); }
+      else if (b.hasAttribute('data-pts')) { q.points = Math.max(1, Math.min(100, Number(q.points) + Number(b.getAttribute('data-pts')))); render(); }
+      else if (b.hasAttribute('data-expl')) { showExpl = true; render(); box.querySelector('#qe-expl').focus(); }
+      else if (b.hasAttribute('data-fix')) {
+        if (b.getAttribute('data-fix') === 'yes') q.options[q.fix.optionIndex].text = q.fix.text;
+        q.fixApplied = true; q.fix = null; render();
+      } else return;
+      changed();
+    });
+
+    render();
+    return {
+      q: q,
+      get: function () {
+        readInputs();
+        var out = { text: q.text, points: Number(q.points), difficulty: q.difficulty };
+        if (q.context != null) out.context = q.context;
+        if (['single', 'multiple', 'tf', 'match'].indexOf(q.type) >= 0) out.options = q.options.map(function (o) { return { text: o.text, correct: !!o.correct }; });
+        if (q.type === 'match') out.options.forEach(function (o) { delete o.correct; });
+        if (q.type === 'open' || q.type === 'sql') out.reference = q.reference || '';
+        if (q.type === 'open') out.criteria = q.criteria.filter(function (c) { return String(c[0]).trim(); }).map(function (c) { return [String(c[0]).trim(), Math.max(1, Number(c[1]) || 1)]; });
+        if (q.type !== 'open') out.explanation = q.explanation || '';
+        if (q.fixApplied) out.fixApplied = true;
+        if (locked) { delete out.options; delete out.points; delete out.reference; delete out.criteria; }
+        return out;
+      },
+      error: function () {
+        readInputs();
+        if (!String(q.text || '').trim()) return 'Напишите текст вопроса';
+        if (['single', 'multiple'].indexOf(q.type) >= 0) {
+          if (q.options.some(function (o) { return !String(o.text).trim(); })) return 'Заполните все варианты или уберите пустые';
+          if (!q.options.some(function (o) { return o.correct; })) return 'Отметьте верный вариант';
+        }
+        if (q.type === 'match' && q.options.some(function (o) { var p = splitPair(o.text); return !p[0] || !p[1]; })) return 'Заполните обе части каждой пары';
+        if (q.type === 'open') {
+          var sum = q.criteria.reduce(function (s, c) { return s + (Number(c[1]) || 0); }, 0);
+          if (!q.criteria.length) return 'Добавьте хотя бы один критерий оценки';
+          if (sum !== Number(q.points)) return 'Сумма баллов критериев (' + sum + ') должна совпадать с баллами вопроса (' + q.points + ')';
+        }
+        if (q.type === 'sql' && !String(q.reference || '').trim()) return 'Напишите эталонный запрос';
+        return null;
+      }
+    };
+  }
+
+  // Сохранить вопрос: PATCH и свежие данные вопроса для списка
+  function saveQ(id, payload, quiet) {
+    return A.api('PATCH', 'questions/' + encodeURIComponent(id), payload, quiet);
+  }
+
+  Object.assign(A, { qeditor: qeditor, saveQ: saveQ, splitPair: splitPair });
+})();
+
+/* ==========================================================================
+   Публикация теста (2.0): проверка показывает только проблемы; красные не дают опубликовать.
+   ========================================================================== */
+(function () {
+  'use strict';
+  var A = window.App, esc = A.esc, ic = A.ic;
+  function publish(test) {
+    var s = A.sheet({
+      title: 'Перед публикацией', size: 'md', body: '<div class="row" style="justify-content:center;padding:24px"><span class="spin spin--dark"></span></div>',
+      foot: '<button type="button" class="btn" data-x>Оставить черновиком</button><button type="button" class="btn btn--primary" id="pub-go" disabled>' + ic('check', 16, 2.4) + 'Опубликовать</button>',
+      init: function (sh) {
+        sh.el.addEventListener('click', function (e) {
+          var b = e.target.closest('[data-fixp]');
+          if (b) {
+            var code = b.getAttribute('data-fixp');
+            if (code === 'pending') { b.disabled = true; A.api('POST', 'tests/' + test.id + '/bank/approve', {}).then(check); }
+            else if (code === 'groups' || code === 'dates') location.href = test.urls.settings + (code === 'groups' ? '#groups' : '#dates');
+            else { sh.close(); location.href = test.urls.questions; }
+          }
+          if (e.target.closest('#pub-go')) go();
+        });
+      }
+    });
+    function check() {
+      A.api('POST', 'tests/' + test.id + '/publish', { check: true }).then(function (r) {
+        var red = r.problems.some(function (p) { return p.level === 'red'; });
+        var FIX = { groups: 'Выбрать группу', pending: 'Одобрить все', dates: 'Изменить срок', questions: 'Добавить вопросы', criteria: 'Открыть вопросы', bank: 'Открыть вопросы' };
+        s.body(r.problems.length ? r.problems.map(function (p) {
+          return '<div class="prob prob--' + p.level + '"><span class="rv-mark rv-mark--' + (p.level === 'red' ? 'no' : 'part') + '">' + (p.level === 'red' ? ic('close', 12, 3) : '!') + '</span>' +
+            '<div class="grow"><b>' + esc(p.title) + '</b><span>' + esc(p.text) + '</span></div>' +
+            (FIX[p.code] ? '<button type="button" class="btn btn--xs ' + (p.level === 'red' ? 'btn--danger' : '') + '" data-fixp="' + p.code + '">' + FIX[p.code] + '</button>' : '') + '</div>';
+        }).join('') + (red ? '' : '<p class="hint">Жёлтые пометки не мешают публикации.</p>')
+          : '<div class="okhero"><div class="okhero__icon">' + ic('check', 28, 2.4) + '</div><h3 class="h3" style="margin-top:12px">Всё готово</h3><p class="muted small" style="margin:6px 0 0">Студенты выбранных групп увидят тест' + (test.state === 'soon' ? ' в день открытия' : ' сразу') + '.</p></div>');
+        s.$('#pub-go').disabled = red;
+      }).catch(function () { s.close(); });
+    }
+    function go() {
+      var b = s.$('#pub-go'); b.disabled = true;
+      A.api('POST', 'tests/' + test.id + '/publish', {}).then(function (r) {
+        if (r.published) { A.toast('Тест опубликован'); setTimeout(function () { location.reload(); }, 500); }
+        else check();
+      }).catch(function () { b.disabled = false; });
+    }
+    check();
+  }
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('[data-publish]') && A.M.test) publish(A.M.test);
+  });
+  A.publish = publish;
+})();
+
+/* ==========================================================================
+   Разбор попытки (2.0): студенту — без правильных ответов, только верно/неверно, баллы и что повторить;
+   преподавателю — то же плюс ключ и ручная оценка развёрнутых ответов.
+   ========================================================================== */
+(function () {
+  'use strict';
+  var A = window.App, esc = A.esc, ic = A.ic;
+  var STATE = { ok: ['выполнено', 'chip--green'], part: ['частично', 'chip--amber'], no: ['не выполнено', 'chip--red'] };
+
+  // Подсветка ответа приходит экранированной, с <mark>; оставляем только <mark>
+  function marked(html) {
+    return String(html || '').replace(/<(?!\/?mark\b)[^>]*>/gi, '').replace(/<mark[^>]*>/gi, '<mark class="ok">');
+  }
+
+  function openItem(it, teacher) {
+    var html = '<div class="glass openrv" id="q-' + esc(it.id) + '"><div class="row" style="flex-wrap:wrap"><span class="small muted" style="font-weight:600">Вопрос ' + it.n + '</span>' +
+      '<span class="chip chip--red" style="background:#FDE8E6">' + esc(A.TYPES.open.full) + '</span><span class="grow"></span>' +
+      (it.state === 'checking' ? '<span class="chip chip--gray">ИИ проверяет…</span>' : '<span><b style="font-size:18px">' + esc(it.score) + '</b> <span class="small muted">из ' + it.max + ' ' + A.plural(it.max, 'балла', 'баллов', 'баллов') + '</span></span>') + '</div>' +
+      '<h3 style="font-size:16px;margin:12px 0 0;line-height:1.4">' + esc(it.text) + '</h3>' +
+      '<div class="lbl2" style="margin-top:14px">' + (teacher ? 'Ответ студента' : 'Ваш ответ') + '</div><div class="openrv__ans">' + (it.highlighted ? marked(it.highlighted) : esc(it.answer)) + '</div>' +
+      (it.highlighted ? '<div class="row xsmall muted mt-s"><span class="row gap-s"><span style="width:10px;height:10px;border-radius:3px;background:#D4F0DF"></span>засчитано</span></div>' : '');
+    if (it.criteria.length) {
+      html += '<div class="lbl2" style="margin-top:16px">Баллы по критериям</div>' + it.criteria.map(function (c, k) {
+        var s = STATE[c.state] || STATE.no;
+        return '<div class="crit2"><span class="crit2__s crit2__s--' + c.state + '">' + (teacher && it.reviewId ? '<input type="number" min="0" max="' + c.max + '" value="' + esc(String(c.score).replace(',', '.')) + '" data-rv="' + it.reviewId + '" data-k="' + k + '" aria-label="Балл по критерию" style="width:34px;border:none;background:none;font:700 12px var(--font);text-align:right;color:inherit">' : esc(c.score)) + ' / ' + c.max + '</span>' +
+          '<div class="grow"><b>' + esc(c.label) + '</b>' + (c.note ? '<p>' + esc(c.note) + '</p>' : '') + '</div><span class="chip ' + s[1] + '">' + s[0] + '</span></div>';
+      }).join('');
+    }
+    if (teacher && it.key) html += '<div class="note mt" style="white-space:pre-wrap"><b>Эталон.</b> ' + esc(it.key) + '</div>';
+    if (teacher && it.reviewId) html += '<div class="row mt" style="justify-content:flex-end"><span class="xsmall muted grow">' + (it.reviewPending ? 'Автооценка выключена — поставьте баллы по критериям.' : 'Можно поправить баллы: итог пересчитается в журнале.') + '</span><button type="button" class="btn btn--primary btn--sm" data-rv-save="' + it.reviewId + '">Сохранить оценку</button></div>';
+    return html + '</div>';
+  }
+
+  function shortItem(it, teacher) {
+    var mark = it.state === 'ok' ? ic('check', 13, 3) : it.state === 'checking' ? '…' : it.state === 'part' ? '½' : ic('close', 12, 3);
+    return '<div class="rv-item rv-item--' + it.state + '" id="q-' + esc(it.id) + '"><span class="rv-mark rv-mark--' + it.state + '">' + mark + '</span>' +
+      '<div class="grow"><div class="small" style="font-weight:600">' + it.n + '. ' + esc(it.text) + '</div>' +
+      '<div class="rv-ans">' + (teacher ? 'Ответ студента' : 'Ваш ответ') + ': <b>' + esc(it.answer) + '</b></div>' +
+      (teacher && it.key ? '<div class="rv-ans">Верный ответ: <b style="color:var(--green-text)">' + esc(it.key) + '</b></div>' : '') +
+      (it.state !== 'ok' && it.topic && !teacher ? '<span class="repeat">' + ic('sparkle', 11) + 'Повторите: ' + esc(it.topic) + '</span>' : '') +
+      (teacher && it.criteria.length ? '<div class="xsmall muted" style="margin-top:4px">' + it.criteria.map(function (c) { return esc(c.label) + ': ' + esc(c.score) + '/' + c.max; }).join(' · ') + '</div>' : '') +
+      '</div><b class="small" style="white-space:nowrap">' + esc(it.score) + ' / ' + it.max + '</b></div>';
+  }
+
+  function reviewItems(items, filter, teacher) {
+    var list = items.filter(function (it) {
+      return filter === 'all' || (filter === 'wrong' ? it.state !== 'ok' : it.type === 'open');
+    });
+    var opens = list.filter(function (it) { return it.type === 'open'; });
+    var rest = list.filter(function (it) { return it.type !== 'open'; });
+    return opens.map(function (it) { return openItem(it, teacher); }).join('<div style="height:12px"></div>') +
+      (rest.length ? '<div class="glass' + (opens.length ? ' mt' : '') + '" style="overflow:hidden;padding:0">' + rest.map(function (it) { return shortItem(it, teacher); }).join('') + '</div>' : '') +
+      (list.length ? '' : '<p class="muted">' + (filter === 'wrong' ? 'Ошибок нет — отличная работа!' : 'Таких вопросов нет.') + '</p>');
+  }
+
+  function reviewTabs(items, filter) {
+    var wrong = items.filter(function (it) { return it.state !== 'ok'; }).length, open = items.filter(function (it) { return it.type === 'open'; }).length;
+    return '<div class="seg" role="group" aria-label="Показать">' + [['all', 'Все ' + items.length], ['wrong', 'Ошибки ' + wrong]].concat(open ? [['open', 'Развёрнутые ' + open]] : []).map(function (o) {
+      return '<button type="button" data-rf="' + o[0] + '" class="' + (filter === o[0] ? 'is-on' : '') + '" aria-pressed="' + (filter === o[0]) + '">' + o[1] + '</button>';
+    }).join('') + '</div>';
+  }
+
+  function topCard(a, teacher) {
+    return '<div class="glass review-top"><div class="grow"><div class="small muted">' + esc(a.label) + '</div>' +
+      '<div class="bigscore" style="margin-top:6px">' + esc(a.points) + '<small>из ' + esc(a.maxPoints) + ' ' + A.plural(Math.round(Number(String(a.maxPoints).replace(',', '.'))), 'балла', 'баллов', 'баллов') + '</small></div>' +
+      (a.training ? '<span class="chip chip--violet mt-s">Тренировка — в журнал не идёт</span>'
+        : a.final ? '<span class="chip chip--green mt-s">' + ic('check', 12, 3) + 'Баллы в журнале</span>'
+        : '<span class="chip chip--gray mt-s"><span class="spin spin--dark" style="width:10px;height:10px;border-width:2px"></span>ИИ проверяет развёрнутые ответы</span>') + '</div>' +
+      (teacher && a.who ? '<div class="small" style="min-width:200px"><b>' + esc(a.who.name) + '</b><div class="muted xsmall">' + esc(a.who.email) + (a.who.group ? ' · ' + esc(a.who.group) : '') + '</div></div>' : '') +
+      (a.total ? '<div class="minikpi minikpi--green"><b>' + a.right + '</b><span>верных из ' + a.total + '</span></div>' : '') +
+      '<div class="minikpi"><b>' + a.minutes + ' мин</b><span>' + (a.limit ? 'из ' + a.limit : 'без лимита') + '</span></div></div>';
+  }
+
+  Object.assign(A, { reviewItems: reviewItems, reviewTabs: reviewTabs, reviewTop: topCard });
+})();
+
+/* Вход и регистрация: кнопка ТюмГУ без подключённого SSO и поле кода группы */
+(function () {
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('[data-sso]')) { var n = document.getElementById('sso-note'); if (n) n.hidden = false; }
+    var t = e.target.closest('[data-code-toggle]');
+    if (t) { t.hidden = true; var c = document.getElementById('code'); c.hidden = false; c.focus(); }
+  });
 })();

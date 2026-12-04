@@ -36,7 +36,11 @@ class CourseSeeder extends Seeder
         ]);
 
         // Демо-студент — в первой группе курса; остальные студенты приходят по ссылке-приглашению
-        $group = Group::firstOrCreate(['course_id' => $course->id, 'name' => 'Группа 1']);
+        // Группа принадлежит демо-преподавателю: он видит её в журнале и на странице групп
+        $group = Group::firstOrCreate(['course_id' => $course->id, 'name' => 'Группа 1'], ['user_id' => $teacher?->id]);
+        if (! $group->user_id && $teacher) {
+            $group->update(['user_id' => $teacher->id]);
+        }
         User::where('email', AccountsSeeder::STUDENT['email'])->whereNull('group_id')->update(['group_id' => $group->id]);
 
         foreach (self::AGENTS as [$code, $name, $role]) {

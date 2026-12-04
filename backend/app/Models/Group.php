@@ -15,7 +15,7 @@ class Group extends Model
 {
     protected $table = 'student_groups';
 
-    protected $fillable = ['course_id', 'name', 'invite_code', 'invite_open'];
+    protected $fillable = ['course_id', 'user_id', 'name', 'invite_code', 'invite_open'];
 
     protected $casts = ['invite_open' => 'boolean'];
 
@@ -39,6 +39,12 @@ class Group extends Model
         } while (self::where('invite_code', $code)->exists());
 
         return $code;
+    }
+
+    /** Преподаватель, который ведёт группу: группы видны в его журнале. */
+    public function owner(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'user_id');
     }
 
     public function course(): BelongsTo

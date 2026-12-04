@@ -1,184 +1,117 @@
-/* Группы курса: ссылки-приглашения, открыть/закрыть приём, перевод студентов между группами */
+/* Журнал → Группы: список групп, код и ссылка для входа, тесты группы, студенты.
+   Студент, добавленный по почте, виден бледным, пока не перейдёт по ссылке-приглашению.
+   Удаление группы не трогает аккаунты студентов и их баллы. */
 (function () {
-  var A = window.App, M = A.M, esc = A.esc;
-  var groups = M.groups || [];
-  var ungrouped = M.ungrouped || [];
-  // Какие списки студентов раскрыты: после перевода студента карточки перерисовываются, а список не должен сворачиваться
-  var openLists = {};
-  // Поиск студента по всем группам: при 200 студентах не нужно раскрывать группы по очереди
-  var query = '';
-  function hit(s) { return !query || (s.name + ' ' + s.email).toLowerCase().indexOf(query) >= 0; }
+  var A = window.App, M = A.M, esc = A.esc, ic = A.ic;
+  var G = M.groups, MY = M.myTests;
+  var cur = Number(A.param('group')) || (G[0] && G[0].id) || null;
 
-  function find(id) { return groups.filter(function (g) { return g.id === id; })[0]; }
+  function group() { return G.filter(function (g) { return g.id === cur; })[0]; }
+  function replace(g) { G = G.map(function (x) { return x.id === g.id ? g : x; }); }
 
-  // Выбор группы для перевода студента: все группы курса и «без группы»
-  function moveSelect(student, current) {
-    var opts = groups.map(function (g) {
-      return '<option value="' + g.id + '"' + (g.id === current ? ' selected' : '') + '>' + esc(g.name) + '</option>';
-    }).join('') + '<option value=""' + (current == null ? ' selected' : '') + '>Без группы</option>';
-    return '<select class="select select--sm" data-move="' + student.id + '" aria-label="Группа студента ' + esc(student.name) + '">' + opts + '</select>';
+  function side() {
+    return '<div class="qed" style="gap:10px">' + G.map(function (g, i) {
+      var on = g.id === cur;
+      return '<button type="button" class="glass row" data-g="' + g.id + '" style="padding:12px 14px;text-align:left;cursor:pointer;font:inherit;color:inherit;' + (on ? 'border:1.5px solid var(--tsu-blue)' : '') + '">' +
+        '<span class="ticon ticon--lg" style="' + (on ? 'background:var(--tsu-blue);color:#fff' : 'background:var(--blue-bg);color:var(--tsu-blue-dark)') + ';font-weight:700">' + (i + 1) + '</span>' +
+        '<span class="grow"><b class="small" style="display:block">' + esc(g.name) + '</b><span class="xsmall muted">' + g.studentsCount + ' ' + A.plural(g.studentsCount, 'студент', 'студента', 'студентов') + ' · ' + (g.tests.length ? g.tests.length + ' ' + A.plural(g.tests.length, 'тест', 'теста', 'тестов') : 'нет тестов') + '</span></span>' + ic('chev', 16) + '</button>';
+    }).join('') +
+      '<button type="button" class="glass" data-new style="padding:14px;border:1.5px dashed rgba(0,114,188,.4);background:rgba(255,255,255,.45);box-shadow:none;color:var(--tsu-blue-dark);font:600 14px var(--font);cursor:pointer">' + ic('plus', 16) + ' Новая группа</button></div>';
   }
 
-  function studentRow(s, groupId) {
-    var ava = s.avatar ? '<img class="avatar avatar--sm avatar--img" src="' + esc(s.avatar) + '" alt="">' : '<span class="avatar avatar--sm avatar--gray">' + esc(s.initials || '') + '</span>';
-    return '<div class="list-row" style="padding: 10px 0; gap: 12px">' + ava + '<div class="list-row__main"><div class="strong small">' + esc(s.name) + '</div>' +
-      '<div class="list-row__meta xsmall">' + esc(s.email) + (s.since ? ' · зарегистрирован ' + esc(s.since) : '') + '</div></div>' +
-      '<div style="width: 190px">' + moveSelect(s, groupId) + '</div>' +
-      A.menu('Действия со студентом ' + s.name, [{ label: 'Выдать новый пароль', attrs: 'data-password="' + s.id + '"' }], 'student-' + s.id) + '</div>';
-  }
+  function main() {
+    var g = group();
+    if (!g) return '<div class="glass empty-hero"><div class="empty-hero__icon">' + ic('users', 30) + '</div><h2>Групп пока нет</h2><p>Создайте группу, добавьте студентов по почте или раздайте им код группы. Тест увидят только студенты выбранных групп.</p><div class="row"><button type="button" class="btn btn--primary" data-new>' + ic('plus', 16) + 'Новая группа</button></div></div>';
+    var rest = MY.filter(function (t) { return !g.tests.some(function (x) { return x.id === t.id; }); });
+    return '<div class="glass" style="padding:16px 18px;display:flex;gap:16px;align-items:center;flex-wrap:wrap">' +
+        '<div class="grow"><div class="row"><h2 class="h2">' + esc(g.name) + '</h2>' +
+          '<button type="button" class="iconbtn" data-rename aria-label="Переименовать группу" style="width:30px;height:30px">' + ic('pencil', 14) + '</button>' +
+          '<button type="button" class="iconbtn" data-del aria-label="Удалить группу" style="width:30px;height:30px;color:var(--red-text);background:var(--red-bg);border-color:transparent">' + ic('trash', 14) + '</button></div>' +
+          '<div class="small muted" style="margin-top:4px">' + g.studentsCount + ' ' + A.plural(g.studentsCount, 'студент', 'студента', 'студентов') + ' · вошли в систему ' + g.active + '</div></div>' +
+        '<div class="row" style="gap:0;border-radius:16px;background:rgba(11,46,79,.04);padding:4px">' +
+          '<div class="row" style="padding:6px 10px;gap:12px"><span><span class="xsmall muted" style="display:block">Код для входа</span><code style="font:700 17px var(--mono);letter-spacing:.06em">' + esc(g.code) + '</code></span>' +
+            '<button type="button" class="iconbtn" style="background:var(--tsu-blue);color:#fff;border:none" data-copy-text="' + esc(g.code) + '" data-copy-done="Код скопирован" aria-label="Скопировать код">' + ic('copy', 15) + '</button></div>' +
+          '<div class="row" style="padding:6px 10px;gap:12px;border-left:1px solid var(--border)"><span style="min-width:0"><span class="xsmall muted" style="display:block">Ссылка для входа</span><span class="small" style="font-weight:700;color:var(--tsu-blue-dark);word-break:break-all">' + esc(g.url.replace(/^https?:\/\//, '')) + '</span></span>' +
+            '<button type="button" class="iconbtn" style="background:var(--tsu-blue);color:#fff;border:none" data-copy-text="' + esc(g.url) + '" data-copy-done="Ссылка скопирована" aria-label="Скопировать ссылку">' + ic('copy', 15) + '</button></div></div></div>' +
 
-  function card(g) {
-    var n = g.students.length, shown = g.students.filter(hit);
-    var canDelete = !n && !g.tests;
-    var why = n ? 'В группе есть студенты' : (g.tests ? 'Группе назначены тесты' : '');
-    return '<section class="card card--pad group-card" data-group="' + g.id + '">' +
-      '<div class="between" style="align-items: flex-start">' +
-        '<div><h2 class="card-title card-title--sm">' + esc(g.name) + '</h2>' +
-        '<div class="muted small" style="margin-top: 4px">' + n + ' ' + A.plural(n, 'студент', 'студента', 'студентов') +
-          (g.tests ? ' · ' + g.tests + ' ' + A.plural(g.tests, 'тест', 'теста', 'тестов') : '') + '</div></div>' +
-        A.chip(g.open ? 'Регистрация открыта' : 'Регистрация закрыта', g.open ? 'green' : 'gray') +
-      '</div>' +
-      '<div class="invite' + (g.open ? '' : ' is-off') + '">' +
-        '<label class="lbl" for="inv-' + g.id + '">Ссылка для регистрации</label>' +
-        '<div class="invite__row"><input class="input mono" id="inv-' + g.id + '" value="' + esc(g.url) + '" readonly>' +
-        '<button type="button" class="btn btn--primary" data-copy="' + g.id + '"' + (g.open ? '' : ' disabled') + '>Копировать</button></div>' +
-        '<div class="muted xsmall">Код для ввода вручную: <span class="mono strong">' + esc(g.code) + '</span></div>' +
-      '</div>' +
-      '<div class="row-wrap" style="gap: 8px">' +
-        '<button type="button" class="btn btn--xs" data-toggle="' + g.id + '">' + (g.open ? 'Закрыть регистрацию' : 'Открыть регистрацию') + '</button>' +
-        '<button type="button" class="btn btn--xs" data-regen="' + g.id + '">Новая ссылка</button>' +
-        '<button type="button" class="btn btn--xs" data-rename="' + g.id + '">Переименовать</button>' +
-        '<button type="button" class="btn btn--xs" data-del="' + g.id + '" data-why="' + esc(canDelete ? '' : why) + '"' + (canDelete ? '' : ' aria-disabled="true"') + '>Удалить</button>' +
-      '</div>' +
-      (n ? '<details class="group-card__list" data-list="' + g.id + '"' + (query || (openLists[g.id] != null ? openLists[g.id] : n <= 8) ? ' open' : '') + '><summary>' +
-          (query ? 'Найдено в группе: ' + shown.length : 'Студенты группы') + '</summary>' +
-        shown.map(function (s) { return studentRow(s, g.id); }).join('') + '</details>'
-        : '<div class="muted small">Пока никто не зарегистрировался.</div>') +
-      '</section>';
+      '<div class="glass glass--pad mt"><div class="row" style="margin-bottom:12px"><h2 class="h3">Тесты группы</h2><span class="xsmall muted">' + g.tests.length + ' ' + A.plural(g.tests.length, 'тест', 'теста', 'тестов') + '</span></div>' +
+        '<div class="tgrid" style="grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px">' + g.tests.map(function (t) {
+          return '<div class="tcard" style="min-height:0;position:relative"><a href="' + esc(t.url) + '" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;flex:1">' +
+            '<div class="tcard__cover" style="height:46px;' + A.coverStyle(t.cover) + '"><span class="tcard__icon" style="top:8px;width:30px;height:30px;border-radius:9px;color:' + t.cover.ink + '">' + ic('doc', 15) + '</span><span style="position:absolute;left:52px;top:12px">' + A.stateChip(t.state, t.stateLabel) + '</span></div>' +
+            '<div class="tcard__body" style="padding:10px 12px 12px"><b class="small">' + esc(t.title) + '</b><span class="xsmall muted" style="margin-top:4px">' + esc(t.meta) + '</span></div></a>' +
+            '<button type="button" class="iconbtn" style="position:absolute;right:6px;top:8px;width:24px;height:24px" data-untest="' + esc(t.id) + '" aria-label="Убрать тест из группы">' + ic('close', 12) + '</button></div>';
+        }).join('') +
+        (rest.length ? '<div class="menu" style="display:flex"><button type="button" class="tcard tcard--new" data-menu aria-haspopup="menu" aria-expanded="false" style="min-height:120px;width:100%;cursor:pointer;font:inherit"><span class="plus" style="width:36px;height:36px">' + ic('plus', 18, 2.2) + '</span><b style="font-size:13px;margin-top:10px">Добавить тест</b></button><div class="menu__list" role="menu" hidden>' +
+          rest.map(function (t) { return '<button type="button" role="menuitem" class="menu__item" data-addtest="' + esc(t.id) + '">' + esc(t.title) + '</button>'; }).join('') + '</div></div>'
+          : (MY.length ? '' : '<a class="tcard tcard--new" href="/teacher/tests/new" style="min-height:120px"><b style="font-size:13px">Создать тест</b></a>')) +
+        '</div></div>' +
+
+      '<div class="glass mt" style="padding:6px 18px 10px"><div class="row" style="padding:10px 0;flex-wrap:wrap"><h2 class="h3 grow">Студенты</h2><span class="xsmall muted">' + g.studentsCount + ' ' + A.plural(g.studentsCount, 'студент', 'студента', 'студентов') + '</span>' +
+        '<button type="button" class="btn btn--primary btn--sm" data-addst>' + ic('plus', 16) + 'Добавить студента</button></div>' +
+        (g.students.length ? '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));column-gap:28px">' + g.students.map(function (s) {
+          return '<div class="stud' + (s.pending ? ' is-pending' : '') + '"><span class="ava ava--lg stud__who">' + esc(s.initials) + '</span><span class="grow stud__who" style="min-width:0"><b class="small" style="display:block">' + esc(s.name) + '</b><span class="xsmall muted" style="word-break:break-all">' + esc(s.email) + '</span></span>' +
+            (s.pending ? '<button type="button" class="linkbtn xsmall" style="color:#B86A00" data-copy-text="' + esc(s.inviteUrl) + '" data-copy-done="Ссылка-приглашение скопирована — отправьте её студенту">Ссылка-приглашение</button>' : '') +
+            '<button type="button" class="iconbtn" style="width:28px;height:28px;color:var(--red-text);background:var(--red-soft);border-color:transparent" data-rmst="' + s.id + '" aria-label="Убрать ' + esc(s.name) + ' из группы">' + ic('close', 13) + '</button></div>';
+        }).join('') + '</div>' : '<p class="small muted" style="padding:6px 0 12px;margin:0">Добавьте студентов по почте или отправьте им код группы — при регистрации с кодом они попадут сюда сами.</p>') + '</div>';
   }
 
   function render() {
-    var total = groups.reduce(function (s, g) { return s + g.students.length; }, 0) + ungrouped.length;
-    A.$('#student-tools').hidden = total < 10;
-    // При поиске — только группы, где нашёлся студент
-    var list = query ? groups.filter(function (g) { return g.students.some(hit); }) : groups;
-    var found = groups.reduce(function (s, g) { return s + g.students.filter(hit).length; }, 0) + ungrouped.filter(hit).length;
-    A.$('#student-result').textContent = query ? (found ? 'Найдено студентов: ' + found : 'Никого не нашлось') : '';
-    A.$('#groups').innerHTML = list.map(card).join('') ||
-      (query ? '' : '<div class="card card--pad empty">Групп пока нет. Создайте первую — и отправьте студентам ссылку.</div>');
-    var loose = ungrouped.filter(hit);
-    A.$('#ungrouped-card').hidden = !loose.length;
-    A.$('#ungrouped').innerHTML = loose.map(function (s) { return studentRow(s, null); }).join('');
+    A.$('#app').innerHTML = '<div class="ggrid">' + side() + '<div>' + main() + '</div></div>';
   }
-  A.$('#student-search').addEventListener('input', function (e) { query = e.target.value.trim().toLowerCase(); render(); });
 
-  function replace(fresh) {
-    groups = groups.map(function (g) { return g.id === fresh.id ? fresh : g; });
-    A.keepFocus(render);
-  }
-  A.$('#groups').addEventListener('toggle', function (e) {
-    var d = e.target.closest && e.target.closest('[data-list]');
-    if (d) openLists[d.getAttribute('data-list')] = d.open;
-  }, true);
-
-  A.$('#new-group').addEventListener('submit', function (e) {
-    e.preventDefault();
-    var input = A.$('#new-group-name'), name = input.value.trim();
-    if (!name) { input.focus(); A.toast('Введите название группы', true); return; }
-    A.api('POST', 'groups', { name: name }).then(function (g) {
-      groups.push(g);
-      groups.sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
-      input.value = '';
-      render();
-      A.toast('Группа «' + g.name + '» создана — скопируйте ссылку и отправьте студентам');
-    });
-  });
-
-  var copy = A.copyText;
-
-  A.$('#groups').addEventListener('click', function (e) {
-    var b = e.target.closest('button');
-    if (!b || b.disabled || b.hasAttribute('data-menu') || b.hasAttribute('data-password')) return;
-    var id = +(b.getAttribute('data-copy') || b.getAttribute('data-toggle') || b.getAttribute('data-regen') || b.getAttribute('data-rename') || b.getAttribute('data-del'));
-    var g = find(id);
-    if (!g) return;
-    if (b.hasAttribute('data-copy')) {
-      copy(g.url).then(function () { A.toast('Ссылка скопирована'); }, function () { A.$('#inv-' + id).select(); A.toast('Браузер не дал скопировать — ссылка выделена, нажмите Ctrl+C', true); });
-    } else if (b.hasAttribute('data-toggle')) {
-      A.api('PATCH', 'groups/' + id, { invite_open: !g.open }).then(function (fresh) {
-        replace(fresh);
-        A.toast(fresh.open ? 'Регистрация по ссылке открыта' : 'Регистрация закрыта: по ссылке больше не зарегистрироваться');
+  document.addEventListener('click', function (e) {
+    var b, g = group();
+    if ((b = e.target.closest('[data-g]'))) { cur = +b.getAttribute('data-g'); history.replaceState(null, '', '?group=' + cur); A.keepFocus(render); }
+    else if (e.target.closest('[data-new]')) {
+      A.ask({ title: 'Новая группа', label: 'Название', placeholder: 'Например, ИБ-301', ok: 'Создать', maxlength: 100 }).then(function (name) {
+        if (!name) return;
+        A.api('POST', 'groups', { name: name }).then(function (r) { G.push(r.group); G.sort(function (a, c) { return a.name.localeCompare(c.name, 'ru', { numeric: true }); }); cur = r.group.id; render(); });
       });
-    } else if (b.hasAttribute('data-regen')) {
-      A.confirm({ title: 'Выпустить новую ссылку?', text: 'Старая ссылка группы «' + g.name + '» перестанет работать. Уже зарегистрированные студенты останутся в группе.', ok: 'Выпустить' }).then(function (yes) {
-        if (yes) A.api('POST', 'groups/' + id + '/invite').then(function (fresh) { replace(fresh); A.toast('Новая ссылка готова — отправьте её студентам'); });
+    } else if (e.target.closest('[data-rename]')) {
+      A.ask({ title: 'Переименовать группу', label: 'Название', value: g.name, ok: 'Сохранить', maxlength: 100 }).then(function (name) {
+        if (name && name !== g.name) A.api('PATCH', 'groups/' + g.id, { name: name }).then(function (r) { replace(r.group); render(); });
       });
-    } else if (b.hasAttribute('data-rename')) {
-      A.ask({ title: 'Переименовать группу', label: 'Название группы', value: g.name, maxlength: 100 }).then(function (name) {
-        if (name && name !== g.name) A.api('PATCH', 'groups/' + id, { name: name }).then(function (fresh) { replace(fresh); A.toast('Группа переименована'); });
+    } else if (e.target.closest('[data-del]')) {
+      A.confirm({ title: 'Удалить группу «' + g.name + '»?', text: 'Аккаунты студентов и их баллы сохранятся — студенты просто останутся без группы. Тесты группы не удалятся.', ok: 'Удалить группу', danger: true }).then(function (yes) {
+        if (yes) A.api('DELETE', 'groups/' + g.id).then(function () { G = G.filter(function (x) { return x.id !== g.id; }); cur = G[0] ? G[0].id : null; render(); A.toast('Группа удалена'); });
       });
-    } else if (b.hasAttribute('data-del')) {
-      // Удалить нельзя — объясняем почему, а не прячем причину в подсказку недоступной кнопки
-      if (b.getAttribute('data-why')) { A.toast(b.getAttribute('data-why') + ' — такую группу удалить нельзя', true); return; }
-      A.confirm({ title: 'Удалить группу?', text: 'Группа «' + g.name + '» будет удалена, её ссылка перестанет работать.', ok: 'Удалить', danger: true }).then(function (yes) {
-        if (!yes) return;
-        A.api('DELETE', 'groups/' + id).then(function () {
-          groups = groups.filter(function (x) { return x.id !== id; });
-          render();
-          A.toast('Группа удалена');
-        });
+    } else if ((b = e.target.closest('[data-addtest]'))) A.api('POST', 'groups/' + g.id + '/tests', { test: b.getAttribute('data-addtest'), attach: true }).then(function (r) { replace(r.group); render(); });
+    else if ((b = e.target.closest('[data-untest]'))) A.api('POST', 'groups/' + g.id + '/tests', { test: b.getAttribute('data-untest'), attach: false }).then(function (r) { replace(r.group); render(); });
+    else if (e.target.closest('[data-addst]')) addStudent(g);
+    else if ((b = e.target.closest('[data-rmst]'))) {
+      var sid = +b.getAttribute('data-rmst'), st = g.students.filter(function (x) { return x.id === sid; })[0];
+      A.confirm({ title: 'Убрать ' + st.name + ' из группы?', text: st.pending ? 'Приглашение перестанет действовать.' : 'Аккаунт студента и его баллы сохранятся.', ok: 'Убрать', danger: true }).then(function (yes) {
+        if (yes) A.api('DELETE', 'groups/' + g.id + '/students/' + sid).then(function (r) { replace(r.group); render(); });
       });
     }
   });
 
-  // Перевод студента: переносим строку в другую карточку без перезагрузки
-  document.addEventListener('change', function (e) {
-    var sel = e.target.closest('[data-move]');
-    if (!sel) return;
-    var sid = +sel.getAttribute('data-move'), to = sel.value ? +sel.value : null;
-    A.api('PATCH', 'students/' + sid + '/group', { group_id: to }).then(function () {
-      var student = null;
-      groups.forEach(function (g) {
-        g.students = g.students.filter(function (s) { if (s.id === sid) { student = s; return false; } return true; });
-      });
-      ungrouped = ungrouped.filter(function (s) { if (s.id === sid) { student = s; return false; } return true; });
-      if (student) {
-        var target = to == null ? null : find(to);
-        (target ? target.students : ungrouped).push(student);
-        (target ? target.students : ungrouped).sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
+  function addStudent(g) {
+    A.form({
+      title: 'Добавить студента', ok: 'Добавить',
+      html: '<div class="field"><label for="st-email">Почта студента</label><input class="input" id="st-email" type="email" placeholder="ivanov@study.utmn.ru" autocomplete="off"></div>' +
+        '<div class="field"><label for="st-name">Фамилия и имя <span class="field__hint">— если студент ещё не зарегистрирован</span></label><input class="input" id="st-name" autocomplete="off" placeholder="Иванов Иван"></div>' +
+        '<p class="hint" style="margin:0">Есть аккаунт — студент сразу попадёт в группу. Нет — появится бледным, пока не перейдёт по ссылке-приглашению и не задаст пароль.</p>',
+      collect: function (d) {
+        var email = d.querySelector('#st-email').value.trim();
+        if (!/^\S+@\S+\.\S+$/.test(email)) return { error: 'Укажите почту' };
+        return { value: { email: email, name: d.querySelector('#st-name').value.trim() } };
       }
-      A.keepFocus(render);
-      A.toast(student ? student.name + (to == null ? ' — без группы' : ' → ' + find(to).name) : 'Готово');
-    }, function () { render(); });
-  });
-
-  document.addEventListener('click', function (e) {
-    if (!e.target.closest('#copy-password')) return;
-    var input = A.$('#new-password');
-    copy(input.value).then(function () { A.toast('Пароль скопирован'); }, function () { input.select(); A.toast('Браузер не дал скопировать — пароль выделен, нажмите Ctrl+C', true); });
-  });
-
-  // Забытый пароль: преподаватель выдаёт временный и передаёт студенту лично
-  document.addEventListener('click', function (e) {
-    var b = e.target.closest('[data-password]');
-    if (!b) return;
-    var sid = +b.getAttribute('data-password'), st = null;
-    groups.concat([{ students: ungrouped }]).forEach(function (g) { g.students.forEach(function (x) { if (x.id === sid) st = x; }); });
-    A.confirm({ title: 'Выдать новый пароль?', text: 'Старый пароль ' + st.name + ' перестанет работать. Новый временный пароль покажем один раз — передайте его студенту лично.', ok: 'Выдать пароль' })
-      .then(function (yes) {
-        if (!yes) return;
-        A.api('POST', 'students/' + sid + '/password').then(function (r) {
-          A.form({ title: 'Новый пароль', persist: true, ok: 'Готово',
-            text: st.name + ' (' + st.email + '). Передайте пароль студенту лично — больше он не покажется. Сменить его можно в личном кабинете.',
-            html: '<div class="invite__row"><input class="input mono" id="new-password" value="' + esc(r.password) + '" readonly aria-label="Временный пароль"><button type="button" class="btn" id="copy-password">Копировать</button></div>',
-            collect: function () { return { value: true }; } });
-          setTimeout(function () {
-            var input = A.$('#new-password');
-            if (input) { input.focus(); input.select(); }
-          }, 0);
-        });
+    }).then(function (v) {
+      if (!v) return;
+      A.api('POST', 'groups/' + g.id + '/students', v).then(function (r) {
+        replace(r.group); render();
+        if (r.inviteUrl && !r.sent) {
+          A.sheet({
+            title: 'Отправьте ссылку студенту', size: 'md',
+            body: '<p class="small" style="margin:0">Почта на сервере не настроена, поэтому письмо не ушло. Скопируйте ссылку-приглашение и отправьте студенту сами — по ней он задаст пароль и войдёт.</p>' +
+              '<div class="codebox"><span class="grow" style="word-break:break-all">' + esc(r.inviteUrl) + '</span><button type="button" class="btn btn--primary btn--sm" data-copy-text="' + esc(r.inviteUrl) + '">' + ic('copy', 15) + 'Скопировать</button></div>',
+            foot: '<button type="button" class="btn" data-x>Готово</button>'
+          });
+        } else A.toast(r.sent ? 'Приглашение отправлено на почту' : 'Студент добавлен в группу');
       });
-  });
+    });
+  }
 
   render();
 })();

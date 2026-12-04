@@ -25,6 +25,7 @@ class AgentServiceProvider extends ServiceProvider
             Contracts\CriticAgent::class => Llm\LlmCriticAgent::class,
             Contracts\CatalogAgent::class => Llm\LlmCatalogAgent::class,
             Contracts\GraderAgent::class => Llm\LlmGraderAgent::class,
+            Contracts\MentorAgent::class => Llm\LlmMentorAgent::class,
             Contracts\ExaminerAgent::class => Algo\AlgorithmicExaminerAgent::class,
         ],
         'fake' => [
@@ -34,6 +35,7 @@ class AgentServiceProvider extends ServiceProvider
             Contracts\CriticAgent::class => Fake\FakeCriticAgent::class,
             Contracts\CatalogAgent::class => Fake\FakeCatalogAgent::class,
             Contracts\GraderAgent::class => Fake\FakeGraderAgent::class,
+            Contracts\MentorAgent::class => Fake\FakeMentorAgent::class,
             Contracts\ExaminerAgent::class => Fake\FakeExaminerAgent::class,
         ],
     ];

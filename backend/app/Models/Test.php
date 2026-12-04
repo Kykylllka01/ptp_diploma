@@ -14,7 +14,7 @@ class Test extends Model
 
     protected $fillable = [
         'code', 'course_id', 'user_id', 'title', 'status', 'mode', 'audience', 'minutes', 'attempts_allowed',
-        'graded', 'opens_at', 'deadline_at', 'about', 'settings',
+        'graded', 'opens_at', 'deadline_at', 'about', 'cover_path', 'settings',
     ];
 
     protected $casts = [
@@ -67,7 +67,11 @@ class Test extends Model
     /** Подпись участников: «Группа 1, Группа 2» или null — все студенты курса. */
     public function groupLabel(): ?string
     {
-        return $this->forAll() ? null : ($this->groups->pluck('name')->sort()->implode(', ') ?: 'группы удалены');
+        if ($this->forAll()) {
+            return null;
+        }
+
+        return $this->groups->pluck('name')->sort()->implode(', ') ?: ($this->status === 'draft' ? 'Группы не выбраны' : 'Группы удалены');
     }
 
     /**
@@ -118,6 +122,28 @@ class Test extends Model
             ->unique()->values()->all();
     }
 
+    /**
+     * Развёрнутые ответы оценивает ИИ без утверждения преподавателем (Оценщик: два прогона, третий при
+     * расхождении, медиана). Выключенная настройка — преподаватель проверяет развёрнутые ответы сам.
+     */
+    public function autoGrade(): bool
+    {
+        return $this->setting('auto_grade', true);
+    }
+
+    /** Тест «с банком вопросов»: каждому студенту N случайных вопросов из банка теста. */
+    public function bankSize(): ?int
+    {
+        $n = $this->settings['bank_size'] ?? null;
+
+        return $n === null ? null : max(1, (int) $n);
+    }
+
+    public function coverUrl(): ?string
+    {
+        return $this->cover_path ? route('test.cover', ['test' => $this->code, 'v' => substr(md5($this->cover_path), 0, 8)]) : null;
+    }
+
     /** Каждому студенту свой набор вопросов из прикреплённого пула по матрице «тип × сложность». */
     public function isIndividual(): bool
     {
@@ -137,6 +163,9 @@ class Test extends Model
     public function variantSize(): int
     {
         // Сколько вопросов Экзаменатор набрал по матрице при сборке: в банке могло не хватить на какие-то клетки
+        if ($this->bankSize() !== null) {
+            return $this->bankSize();
+        }
         if (isset($this->settings['variant'])) {
             return (int) $this->settings['variant'];
         }
@@ -169,6 +198,26 @@ class Test extends Model
         $w = $this->weight();
 
         return $w === null ? null : round($percent * $w / 100, 1);
+    }
+
+    /** Сколько баллов стоит тест: «Баллы за тест» из параметров, иначе сумма баллов вопросов одного варианта. */
+    public function maxPoints(): float
+    {
+        if (($w = $this->weight()) !== null) {
+            return $w;
+        }
+        $questions = $this->questions;
+        if ($this->isIndividual() && $this->bankSize() && $questions->count() > $this->bankSize()) {
+            return round((float) $questions->avg('points') * $this->bankSize(), 1);
+        }
+
+        return (float) $questions->sum('points');
+    }
+
+    /** Баллы за попытку в шкале теста: процент × «Баллы за тест» или набранные баллы вопросов. */
+    public function pointsFor(Attempt $attempt): float
+    {
+        return $this->weight() !== null ? (float) $this->points($attempt->exactPercent()) : round((float) $attempt->score, 1);
     }
 
     public function setting(string $key, bool $default = false): bool

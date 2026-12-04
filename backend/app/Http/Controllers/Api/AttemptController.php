@@ -110,23 +110,12 @@ class AttemptController extends Controller
         }
     }
 
-    /** Апелляция по развёрнутому ответу: ответ возвращается преподавателю на перепроверку. */
-    public function appeal(Request $request, Answer $answer)
+    /** Состояние сданной попытки: экран разбора ждёт, пока Оценщик проверит развёрнутые ответы. */
+    public function state(Attempt $attempt)
     {
-        $this->authorizeOwner($answer->attempt);
-        $data = $request->validate(['text' => 'required|string|min:5|max:2000']);
-        $review = $answer->review;
-        abort_unless($review !== null, 422, 'Апелляция возможна только по развёрнутому ответу');
-        // Одна апелляция на ответ: повторная перетирала бы прежнюю и снова снимала подтверждённую оценку
-        abort_if($review->appealed_at !== null, 409, 'Апелляция по этому ответу уже подана');
+        $this->authorizeOwner($attempt);
 
-        DB::transaction(function () use ($review, $answer, $data) {
-            $review->update(['appeal' => $data['text'], 'appealed_at' => now(), 'status' => 'pending']);
-            $answer->update(['is_final' => false]);
-            $this->attempts->recalculate($answer->attempt);
-        });
-
-        return ['ok' => true];
+        return ['status' => $attempt->status, 'final' => $attempt->status === 'confirmed'];
     }
 
     private function rules(): array

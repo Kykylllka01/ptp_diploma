@@ -12,7 +12,13 @@ class AuthController extends Controller
 {
     public function show()
     {
-        return view('auth.login', ['title' => 'Вход']);
+        return view('auth.login', ['title' => 'Вход', 'ssoUrl' => config('ui.sso_url')]);
+    }
+
+    /** Почты для восстановления пароля нет: временный пароль выдаёт преподаватель (студенту) или администратор. */
+    public function forgot()
+    {
+        return view('auth.forgot', ['title' => 'Забыли пароль']);
     }
 
     public function login(Request $request)
@@ -63,7 +69,7 @@ class AuthController extends Controller
     {
         return match (true) {
             $request->user()->isAdmin() => redirect()->route('admin.index'),
-            $request->user()->isTeacher() => redirect()->route('teacher.dashboard'),
+            $request->user()->isTeacher() => redirect()->route('teacher.home'),
             default => redirect()->route('student.tests'),
         };
     }

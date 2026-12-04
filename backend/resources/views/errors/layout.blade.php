@@ -2,10 +2,10 @@
 @php($title = $heading)
 
 {{-- Страница ошибки в стиле сайта: понятный текст по-русски и дорога назад вместо английской заглушки Laravel --}}
+@section('header') @include('partials.hdr-auth') @endsection
 @section('content')
-<main class="page auth-page">
-  <div class="card card--pad auth-card" style="text-align: center; align-items: center">
-    <a href="{{ url('/') }}" class="brand auth-card__brand" aria-label="ТюмГУ — на главную"><img src="{{ asset('assets/img/logo-utmn.svg') }}" alt="ТюмГУ"></a>
+<main class="auth2 auth2--single">
+  <div class="glass auth2__card" style="text-align: center; align-items: center; min-height: 0; gap: 14px">
     <div class="error-code" aria-hidden="true">{{ $code }}</div>
     <div>
       <h1 class="page-title auth-card__title">{{ $heading }}</h1>

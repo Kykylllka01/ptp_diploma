@@ -9,13 +9,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Attempt extends Model
 {
     protected $fillable = [
-        'test_id', 'user_id', 'group_id', 'status', 'flags', 'question_ids', 'current_index', 'score', 'max_score', 'percent',
+        'test_id', 'user_id', 'group_id', 'status', 'flags', 'question_ids', 'current_index', 'score', 'max_score', 'percent', 'summary',
         'started_at', 'submitted_at',
     ];
 
     protected $casts = [
         'flags' => 'array',
         'question_ids' => 'array',
+        'summary' => 'array',
         'score' => 'float',
         'max_score' => 'float',
         'started_at' => 'datetime',

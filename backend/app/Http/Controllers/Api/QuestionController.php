@@ -228,14 +228,14 @@ class QuestionController extends Controller
         $this->onlyAuthor($question, 'Изменить вопрос');
         $data = $request->validate([
             'status' => ['sometimes', Rule::in(['pending', 'approved', 'rejected'])],
-            'text' => 'sometimes|string|max:5000',
+            'text' => 'sometimes|nullable|string|max:5000',
             'context' => 'sometimes|nullable|string|max:5000',
             'type' => ['sometimes', Rule::in(array_keys(Question::TYPES))],
             'difficulty' => ['sometimes', Rule::in(array_keys(Question::DIFFICULTIES))],
             'topic' => 'sometimes|string|max:255',
             'points' => 'sometimes|integer|min:1|max:100',
             'options' => 'sometimes|nullable|array',
-            'options.*.text' => 'required_with:options|string|max:1000',
+            'options.*.text' => 'nullable|string|max:1000',
             'options.*.correct' => 'sometimes|boolean',
             'explanation' => 'sometimes|nullable|string|max:5000',
             'reference' => 'sometimes|nullable|string|max:10000',
@@ -251,6 +251,13 @@ class QuestionController extends Controller
 
         if (isset($data['fixApplied'])) {
             $data['fix_applied'] = $data['fixApplied'];
+        }
+        // Черновик вопроса можно сохранять с пустыми полями: преподаватель заполнит их позже
+        if (array_key_exists('text', $data)) {
+            $data['text'] = (string) $data['text'];
+        }
+        if (! empty($data['options'])) {
+            $data['options'] = array_map(fn ($o) => ['text' => (string) ($o['text'] ?? '')] + $o, array_values($data['options']));
         }
         if (($data['type'] ?? $question->type) === 'match' && ! empty($data['options'])) {
             $data['options'] = array_map(fn ($o) => ['text' => Question::normalizePair((string) $o['text'])] + $o, $data['options']);
@@ -406,7 +413,8 @@ class QuestionController extends Controller
 
         if ($q->type === 'open') {
             // Развёрнутый ответ без агента не оценивается: показываем эталон и критерии для самопроверки
-            $out += ['reference' => $q->reference, 'criteria' => $q->criteria ?? [], 'score' => null, 'correct' => null];
+            // Эталон видит только преподаватель: студенту правильные ответы не показываются (2.0)
+            $out += ['reference' => $withKey ? $q->reference : null, 'criteria' => $q->criteria ?? [], 'score' => null, 'correct' => null];
             if ($withAgent && GradingService::isAnswered($answer)) {
                 $r = $grading->grade($q, (string) $answer);
                 $out['score'] = $r['score'];
@@ -420,7 +428,7 @@ class QuestionController extends Controller
         $r = $grading->grade($q, $answer);
         $out += ['score' => $r['score'], 'correct' => $r['score'] >= $r['max'], 'criteria' => $r['criteria'] ?? []];
         $out['partial'] = $out['correct'] ? null : $this->partial($q, $answer, $r);
-        if ($withKey || $q->type === 'sql') {
+        if ($withKey) {
             $out['key'] = $this->keyText($q);
         }
 

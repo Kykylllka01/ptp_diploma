@@ -1,4 +1,4 @@
-/* Админ-панель: ссылки-приглашения преподавателей и их аккаунты (новый пароль, закрыть доступ) */
+/* Админ-панель (2.0): регистрация открыта всем, поэтому здесь — аккаунты преподавателей (новый пароль, закрыть доступ) и расход нейросети */
 (function () {
   var A = window.App, M = A.M, esc = A.esc;
   var invites = M.invites || [], teachers = M.teachers || [];
@@ -21,7 +21,6 @@
     var off = teachers.filter(function (t) { return t.disabled; }).length;
     A.$('#stats').innerHTML =
       tile('Преподавателей', teachers.length, off ? 'из них без доступа: ' + off : 'у всех есть доступ') +
-      tile('Действующих ссылок', active, active ? 'по ним ещё можно зарегистрироваться' : 'создайте ссылку ниже') +
       tile('Студентов', s.students || 0, (s.groups || 0) + ' ' + A.plural(s.groups || 0, 'группа', 'группы', 'групп')) +
       tile('Опубликовано тестов', s.tests || 0, 'у всех преподавателей');
   }
@@ -83,7 +82,7 @@
           : { label: 'Закрыть доступ', attrs: 'data-access="' + t.id + '" data-to="1"', danger: true }
       ];
       return '<tr><td><div class="strong">' + esc(t.name) + '</div><div class="muted xsmall">' + esc(t.email) + '</div></td>' +
-        '<td class="small" data-label="Как появился">' + esc(t.invite ? 'по ссылке «' + t.invite + '»' : 'заведён из консоли') + '<div class="muted xsmall">' + esc(t.since || '') + '</div></td>' +
+        '<td class="small" data-label="Как появился">' + esc(t.invite ? 'по ссылке «' + t.invite + '»' : 'зарегистрировался сам') + '<div class="muted xsmall">' + esc(t.since || '') + '</div></td>' +
         '<td class="num-col" data-label="Материалов">' + t.materials + '</td>' +
         '<td class="num-col" data-label="Вопросов">' + t.questions + '</td>' +
         '<td class="num-col" data-label="Тестов">' + t.tests + '</td>' +
@@ -92,28 +91,7 @@
     }).join('') || '<tr><td colspan="7" class="empty">' + (teachers.length ? 'Никого не нашлось' : 'Преподавателей пока нет — отправьте кому-нибудь ссылку-приглашение.') + '</td></tr>';
   }
 
-  function render() { renderStats(); renderLlm(); renderInvites(); renderTeachers(); }
-
-  // Новая ссылка: сразу показываем и копируем
-  A.$('#invite-form').addEventListener('submit', function (e) {
-    e.preventDefault();
-    var btn = A.$('#inv-create');
-    btn.disabled = true;
-    A.api('POST', 'admin/invites', { note: A.$('#inv-note').value.trim(), max_uses: +A.$('#inv-uses').value, days: +A.$('#inv-days').value })
-      .then(function (inv) {
-        invites.unshift(inv);
-        A.$('#inv-note').value = '';
-        var box = A.$('#inv-new');
-        box.hidden = false;
-        box.innerHTML = '<div class="invite"><label class="lbl" for="new-invite">Ссылка готова — отправьте её преподавателю' + (inv.note ? ' (' + esc(inv.note) + ')' : '') + '</label>' +
-          '<div class="invite__row"><input class="input mono" id="new-invite" value="' + esc(inv.url) + '" readonly>' +
-          '<button type="button" class="btn btn--primary" data-copy="' + inv.id + '">Копировать</button></div>' +
-          '<div class="muted xsmall">' + (inv.max > 1 ? 'По ней могут зарегистрироваться до ' + inv.max + ' человек' : 'Одноразовая: после регистрации перестанет работать') + ', действует до ' + esc(inv.expires) + '.</div></div>';
-        render();
-        copyLink(inv.url, A.$('#new-invite'));
-      })
-      .then(function () { btn.disabled = false; }, function () { btn.disabled = false; });
-  });
+  function render() { renderStats(); renderLlm(); renderTeachers(); }
 
   document.addEventListener('click', function (e) {
     var b;

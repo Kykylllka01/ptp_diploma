@@ -34,7 +34,7 @@ trait MakesCourseData
     /** Вопрос с одним верным вариантом из четырёх. */
     protected function group(string $name): Group
     {
-        return Group::firstOrCreate(['course_id' => Course::firstOrFail()->id, 'name' => $name]);
+        return Group::firstOrCreate(['course_id' => Course::firstOrFail()->id, 'name' => $name], ['user_id' => $this->teacher()->id]);
     }
 
     protected function singleQuestion(string $code, int $correct = 0, array $attrs = []): Question

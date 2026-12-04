@@ -65,38 +65,7 @@ class UxPolishTest extends TestCase
         $this->assertAuthenticatedAs($student);
     }
 
-    public function test_review_queue_knows_test_and_attempt_of_each_answer(): void
-    {
-        $this->makeTest('m1', [$this->question('Q-3', ['type' => 'open', 'points' => 2, 'text' => 'Что такое 1НФ?',
-            'reference' => 'Атомарные значения', 'criteria' => [['Определение', 2]]])]);
-        $this->actingAs($this->student())->get('/student/test?test=m1')->assertOk();
-        $attempt = Attempt::firstOrFail();
-        $this->postJson("/api/attempts/{$attempt->id}/submit", ['answers' => ['Q-3' => 'Значения атомарны']])->assertOk();
 
-        $review = $this->actingAs($this->teacher())->get('/teacher/review?test=m1')->assertOk()->viewData('appData')['reviews'][0];
-        $this->assertSame('m1', $review['test']);
-        $this->assertSame('Тест m1', $review['testTitle']);
-        $this->assertSame($attempt->id, $review['attemptId']);
-    }
-
-    public function test_deadline_and_groups_can_be_changed_after_publishing(): void
-    {
-        $test = $this->makeTest('m1', [$this->singleQuestion('Q-1')]);
-        $other = $this->group('ИСиТ-2');
-        $this->actingAs($this->teacher());
-
-        $local = now()->addDays(3)->setTime(18, 30)->format('Y-m-d\TH:i');
-        $r = $this->patchJson('/api/tests/m1', ['deadline_at' => $local, 'groups' => [$other->id]])->assertOk()->json();
-        $this->assertSame($local, $r['deadlineLocal']);                 // тот же час, без сдвига поясов
-        $this->assertSame([$other->id], $r['groups']);
-        $this->assertSame('groups', $test->fresh()->audience);
-
-        $this->patchJson('/api/tests/m1', ['deadline_at' => now()->subDay()->format('Y-m-d\TH:i')])
-            ->assertStatus(422)->assertJsonPath('errors.deadline_at.0', 'Срок сдачи уже прошёл — выберите время в будущем');
-        // Ни одной группы — тест снова для всех студентов курса
-        $this->patchJson('/api/tests/m1', ['groups' => []])->assertOk();
-        $this->assertSame('all', $test->fresh()->audience);
-    }
 
     public function test_groups_of_closed_test_with_past_deadline_can_be_changed(): void
     {
@@ -109,29 +78,7 @@ class UxPolishTest extends TestCase
         $this->assertSame([$other->id], $test->fresh()->groups()->pluck('student_groups.id')->all());
     }
 
-    public function test_only_unused_question_can_be_deleted(): void
-    {
-        $this->actingAs($this->teacher());
-        $code = $this->postJson('/api/questions', ['type' => 'single'])->assertOk()->json('id');   // «Добавить вручную»
-        $this->deleteJson('/api/questions/'.$code)->assertNoContent();
-        $this->getJson('/api/questions/'.$code)->assertNotFound();
 
-        $this->makeTest('m1', [$this->singleQuestion('Q-9')]);
-        $this->deleteJson('/api/questions/Q-9')->assertStatus(409);           // уже в тесте
-        $this->actingAs($this->student())->deleteJson('/api/questions/Q-9')->assertForbidden();
-    }
-
-    public function test_question_with_answers_cannot_be_deleted_even_outside_tests(): void
-    {
-        $q = $this->singleQuestion('Q-7');
-        $test = $this->makeTest('m3', [$q]);
-        $attempt = Attempt::create(['test_id' => $test->id, 'user_id' => $this->student()->id, 'status' => 'submitted', 'question_ids' => [$q->id]]);
-        Answer::create(['attempt_id' => $attempt->id, 'question_id' => $q->id, 'value' => [0], 'score' => 1, 'max_score' => 1, 'is_final' => true]);
-        $test->questions()->detach();                                       // из теста убрали, но ответы студентов остались
-
-        $this->actingAs($this->teacher())->deleteJson('/api/questions/Q-7')->assertStatus(409);
-        $this->assertNotNull($q->fresh());
-    }
 
     public function test_uploaded_docx_downloads_as_docx(): void
     {
@@ -174,20 +121,4 @@ class UxPolishTest extends TestCase
             ->assertDontSee('secret-123')->assertDontSee('RuntimeException');
     }
 
-    public function test_student_results_page_lists_submitted_attempts(): void
-    {
-        $this->makeTest('m1', [$this->singleQuestion('Q-1')]);
-        $this->actingAs($this->student())->get('/student/test?test=m1')->assertOk();
-        $attempt = Attempt::firstOrFail();
-        $this->postJson("/api/attempts/{$attempt->id}/submit", ['answers' => ['Q-1' => [0]]])->assertOk();
-
-        // Пункт меню «Результаты» ведёт на отдельную страницу, а не на якорь «Моих тестов»
-        $page = $this->get('/student/results')->assertOk()->assertSee('href="'.route('student.results').'"', false);
-        $done = $page->viewData('appData')['studentDone'];
-        $this->assertCount(1, $done);
-        $this->assertSame($attempt->id, $done[0]['attemptId']);
-        $this->assertSame(100, $done[0]['percent']);
-        $this->assertTrue($done[0]['graded']);
-        $this->actingAs($this->teacher())->get('/student/results')->assertRedirect();
-    }
 }

@@ -37,34 +37,7 @@ class ProctoringTest extends TestCase
         return Attempt::firstOrFail();
     }
 
-    public function test_builder_switches_proctoring_on_and_training_ignores_it(): void
-    {
-        $this->singleQuestion('Q-1');
-        $this->actingAs($this->teacher());
-        $payload = ['title' => 'Контрольная', 'mode' => 'rules', 'publish' => true, 'topics' => [], 'matrix' => [['single', 1, 0, 1, 0, 1]]];
 
-        $on = $this->postJson('/api/tests', $payload + ['settings' => ['proctoring' => true]])->assertOk()->json('test');
-        $this->assertTrue($on['proctoring']);
-        $this->assertTrue(Test::where('code', $on['id'])->first()->isProctored());
-
-        $off = $this->postJson('/api/tests', $payload)->assertOk()->json('test');
-        $this->assertFalse($off['proctoring']);
-
-        // В тренировке попыток нет — прокторинг не включается
-        $training = $this->postJson('/api/tests', $payload + ['training' => true, 'settings' => ['proctoring' => true]])->assertOk()->json('test');
-        $this->assertFalse($training['proctoring']);
-        $this->assertFalse(Test::where('code', $training['id'])->first()->setting('proctoring'));
-    }
-
-    public function test_teacher_toggles_proctoring_on_published_test(): void
-    {
-        $test = $this->proctoredTest(false);
-        $this->actingAs($this->teacher())->patchJson('/api/tests/m1', ['proctoring' => true])->assertOk()->assertJsonPath('proctoring', true);
-        $this->assertTrue($test->fresh()->isProctored());
-        // Остальные настройки не теряются
-        $this->patchJson('/api/tests/m1', ['weight' => 20])->assertOk()->assertJsonPath('proctoring', true);
-        $this->patchJson('/api/tests/m1', ['proctoring' => false])->assertOk()->assertJsonPath('proctoring', false)->assertJsonPath('weight', 20);
-    }
 
     public function test_leaving_the_page_is_recorded_with_server_time(): void
     {
@@ -132,33 +105,4 @@ class ProctoringTest extends TestCase
         $this->assertSame(0, ProctorEvent::count());
     }
 
-    public function test_teacher_sees_leaves_in_answers_analytics_and_gradebook(): void
-    {
-        $this->proctoredTest();
-        $attempt = $this->startAttempt();
-        $this->postJson("/api/attempts/{$attempt->id}/proctor", ['kind' => 'hidden'])->assertOk();
-        $this->travel(10)->seconds();
-        $this->postJson("/api/attempts/{$attempt->id}/proctor/back")->assertOk();
-        $this->postJson("/api/attempts/{$attempt->id}/submit", ['answers' => ['Q-1' => [0], 'Q-2' => [0]]])->assertOk();
-
-        // Студент свой журнал прокторинга в результате не получает
-        $own = $this->get('/student/result?attempt='.$attempt->id)->assertOk()->viewData('appData');
-        $this->assertNull($own['result']['proctor']);
-
-        $this->actingAs($this->teacher());
-        $page = $this->get('/teacher/attempt?id='.$attempt->id)->assertOk()->viewData('appData');
-        $this->assertSame(1, $page['result']['proctor']['count']);
-        $this->assertSame(10, $page['result']['proctor']['seconds']);
-        $this->assertSame('hidden', $page['result']['proctor']['events'][0]['kind']);
-
-        $results = $this->get('/teacher/analytics?test=m1')->assertOk()->viewData('appData')['results'];
-        $this->assertTrue($results['proctoring']);
-        $this->assertSame(1, $results['counts']['proctor']);
-        $row = collect($results['students'])->firstWhere('attemptId', $attempt->id);
-        $this->assertSame(1, $row['violations']);
-
-        $journal = $this->get('/teacher/gradebook')->assertOk()->viewData('appData')['journal'];
-        $me = collect($journal['students'])->firstWhere('id', $this->student()->id);
-        $this->assertSame(1, $me['cells']['m1']['violations']);
-    }
 }

@@ -48,9 +48,9 @@ class AgentsReliabilityTest extends TestCase
 
     private function generate(array $material, int $count = 3): GenerationRun
     {
-        $r = $this->postJson('/api/generation-runs', ['material_ids' => [$material['id']], 'types' => ['single'], 'count' => $count, 'difficulty' => 'mixed'])->assertOk()->json();
+        $r = $this->postJson('/api/tests/ai', ['title' => 'Тест по материалу', 'material_ids' => [$material['id']], 'types' => ['single'], 'count' => $count])->assertOk()->json();
 
-        return GenerationRun::findOrFail($r['id']);
+        return GenerationRun::findOrFail($r['run']['id']);
     }
 
     // ------------------------------------------------- Конвейер
@@ -121,8 +121,8 @@ class AgentsReliabilityTest extends TestCase
             }
         });
 
-        $r = $this->postJson('/api/generation-runs', ['material_ids' => [$good['id'], $bad['id']], 'types' => ['single'], 'count' => 2, 'difficulty' => 'mixed'])->assertOk()->json();
-        $run = GenerationRun::findOrFail($r['id']);
+        $r = $this->postJson('/api/tests/ai', ['title' => 'Тест по материалу', 'material_ids' => [$good['id'], $bad['id']], 'types' => ['single'], 'count' => 2])->assertOk()->json();
+        $run = GenerationRun::findOrFail($r['run']['id']);
 
         $this->assertSame('done', $run->status);
         $this->assertGreaterThan(0, Question::where('generation_run_id', $run->id)->count());
@@ -155,8 +155,8 @@ class AgentsReliabilityTest extends TestCase
     {
         $material = $this->material();
         Queue::fake();
-        $r = $this->postJson('/api/generation-runs', ['material_ids' => [$material['id']], 'types' => ['single', 'tf'], 'count' => 20, 'difficulty' => 'mixed'])->assertOk()->json();
-        $run = GenerationRun::findOrFail($r['id']);
+        $r = $this->postJson('/api/tests/ai', ['title' => 'Тест по материалу', 'material_ids' => [$material['id']], 'types' => ['single', 'tf'], 'count' => 20])->assertOk()->json();
+        $run = GenerationRun::findOrFail($r['run']['id']);
 
         $untagged = [];
         $jobs = $this->workQueue(function () use ($run, &$untagged) {
@@ -184,8 +184,8 @@ class AgentsReliabilityTest extends TestCase
     {
         $material = $this->material();
         Queue::fake();
-        $r = $this->postJson('/api/generation-runs', ['material_ids' => [$material['id']], 'types' => ['single'], 'count' => 18, 'difficulty' => 'mixed'])->assertOk()->json();
-        $run = GenerationRun::findOrFail($r['id']);
+        $r = $this->postJson('/api/tests/ai', ['title' => 'Тест по материалу', 'material_ids' => [$material['id']], 'types' => ['single'], 'count' => 18])->assertOk()->json();
+        $run = GenerationRun::findOrFail($r['run']['id']);
 
         // После разбора и первой порции преподаватель нажимает «Остановить»
         $this->workQueue(function (int $done) use ($run) {
@@ -206,8 +206,8 @@ class AgentsReliabilityTest extends TestCase
     {
         $material = $this->material();
         Queue::fake();
-        $r = $this->postJson('/api/generation-runs', ['material_ids' => [$material['id']], 'types' => ['single'], 'count' => 12, 'difficulty' => 'mixed'])->assertOk()->json();
-        $run = GenerationRun::findOrFail($r['id']);
+        $r = $this->postJson('/api/tests/ai', ['title' => 'Тест по материалу', 'material_ids' => [$material['id']], 'types' => ['single'], 'count' => 12])->assertOk()->json();
+        $run = GenerationRun::findOrFail($r['run']['id']);
         config(['agents.part_seconds' => 0]);
         foreach ([0, 1] as $i) {   // разбор и первая порция
             $job = Queue::pushed(RunGenerationPipeline::class)->get($i);
@@ -364,8 +364,8 @@ class AgentsReliabilityTest extends TestCase
     public function test_sql_questions_are_skipped_for_material_without_sql(): void
     {
         $material = $this->material();
-        $r = $this->postJson('/api/generation-runs', ['material_ids' => [$material['id']], 'types' => ['sql', 'single'], 'count' => 4, 'difficulty' => 'mixed'])->assertOk()->json();
-        $run = GenerationRun::findOrFail($r['id']);
+        $r = $this->postJson('/api/tests/ai', ['title' => 'Тест по материалу', 'material_ids' => [$material['id']], 'types' => ['sql', 'single'], 'count' => 4])->assertOk()->json();
+        $run = GenerationRun::findOrFail($r['run']['id']);
 
         $this->assertSame(0, Question::where('generation_run_id', $run->id)->where('type', 'sql')->count());
         $this->assertTrue($run->logs()->where('message', 'like', '%SQL-вопросы не составляются%')->exists());

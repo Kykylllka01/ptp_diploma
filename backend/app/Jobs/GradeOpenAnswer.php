@@ -52,16 +52,9 @@ class GradeOpenAnswer implements ShouldQueue
         $answer->update(['score' => $r['score'], 'criteria' => $r['criteria'] ?? null]);
         if (isset($r['agent'])) {
             $attempts->createReview($answer->attempt, $answer, $answer->question, $r['agent']);
-            // Настройка теста «автоматическая оценка»: при уверенности от 90% балл агента становится итоговым
-            $review = Review::where('answer_id', $answer->id)->first();
-            if ($review && $answer->attempt->test->setting('auto_grade') && $review->confidence >= 90) {
-                $review->update([
-                    'scores' => array_column($review->agent_scores, 0),
-                    'final_score' => array_sum(array_column($review->agent_scores, 0)),
-                    'status' => 'confirmed',
-                    'confirmed_at' => now(),
-                ]);
-                $attempts->applyReview($review);
+            // Балл ИИ — итоговый; преподаватель проверяет сам, только если выключил автооценку в параметрах теста
+            if ($answer->attempt->test->autoGrade()) {
+                $attempts->acceptAgentScore($answer->fresh());
             }
             $pending = Review::where('status', 'pending')->count();
             Agent::report('grader', 'done', 'Оценил ответ на '.$answer->question->code.': '.$r['score'].' из '.$r['max'].', уверенность '.$r['agent']['confidence'].'%'.($pending ? ' · ждут подтверждения: '.$pending : ''));

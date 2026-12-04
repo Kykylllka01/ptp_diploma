@@ -6,7 +6,6 @@ use App\Models\Group;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Validation\Rules\Password;
 
 /**
  * Регистрация студента по ссылке-приглашению группы: /join/{код}. Без кода зарегистрироваться нельзя —
@@ -15,72 +14,20 @@ use Illuminate\Validation\Rules\Password;
  */
 class JoinController extends Controller
 {
-    /** Ввод кода вручную (если ссылку продиктовали). */
-    public function enterCode(Request $request)
-    {
-        $code = $this->normalize((string) $request->query('code', ''));
-        if ($code !== '') {
-            return redirect()->route('join', $code);
-        }
-
-        return view('auth.register', ['title' => 'Регистрация', 'wrong' => $request->filled('code')]);
-    }
-
+    /** Ссылка группы: гостю — регистрация с кодом, вошедшему студенту без группы — вступить. */
     public function show(string $code)
     {
         $group = $this->openGroup($code);
+        if (! Auth::check()) {
+            return redirect()->route('register', ['code' => $code]);
+        }
 
         return view('auth.join', [
-            'title' => $group ? 'Регистрация в группе '.$group->name : 'Ссылка недействительна',
+            'title' => $group ? 'Группа '.$group->name : 'Ссылка недействительна',
             'group' => $group,
             'user' => Auth::user(),
             'code' => $code,
         ]);
-    }
-
-    public function register(Request $request, string $code)
-    {
-        $group = $this->openGroup($code);
-        if (! $group) {
-            return redirect()->route('join', $code);
-        }
-        // Почта хранится в нижнем регистре — и проверяется на занятость в нём же
-        $request->merge(['email' => mb_strtolower(trim((string) $request->input('email')))]);
-        $data = $request->validate([
-            'last_name' => 'required|string|max:60',
-            'first_name' => 'required|string|max:60',
-            'middle_name' => 'nullable|string|max:60',
-            'email' => 'required|email:rfc|max:150|unique:users,email',
-            'password' => ['required', 'confirmed', Password::min(8)],
-        ], [
-            'last_name.required' => 'Укажите фамилию',
-            'first_name.required' => 'Укажите имя',
-            'email.required' => 'Укажите почту',
-            'email.email' => 'Почта указана с ошибкой',
-            'email.unique' => 'Эта почта уже зарегистрирована — войдите с ней',
-            'password.required' => 'Придумайте пароль',
-            'password.confirmed' => 'Пароль и повтор не совпадают',
-            'password.min' => 'Пароль — не короче 8 символов',
-        ]);
-
-        $last = $this->word($data['last_name']);
-        $first = $this->word($data['first_name']);
-        $middle = $this->word($data['middle_name'] ?? '');
-        // Роль и группа задаются здесь, а не из формы: зарегистрироваться преподавателем нельзя
-        $user = User::create([
-            'name' => $last.' '.mb_substr($first, 0, 1).'.'.($middle !== '' ? ' '.mb_substr($middle, 0, 1).'.' : ''),
-            'full_name' => trim($first.' '.$middle),
-            'initials' => mb_strtoupper(mb_substr($first, 0, 1).mb_substr($last, 0, 1)),
-            'email' => $data['email'],
-            'password' => $data['password'],
-            'role' => User::ROLE_STUDENT,
-            'group_id' => $group->id,
-        ]);
-
-        Auth::login($user);
-        $request->session()->regenerate();
-
-        return redirect()->route('student.tests')->with('status', 'Вы зарегистрированы в группе «'.$group->name.'»');
     }
 
     /** Студент без группы (создан из консоли) вступает в группу по ссылке. Сменить группу так нельзя. */

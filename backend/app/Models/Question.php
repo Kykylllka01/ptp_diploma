@@ -27,7 +27,7 @@ class Question extends Model
     protected $fillable = [
         'code', 'course_id', 'user_id', 'material_id', 'generation_run_id', 'type', 'difficulty', 'topic', 'source',
         'points', 'status', 'flag_text', 'flag_level', 'text', 'context', 'options', 'explanation', 'reference',
-        'criteria', 'sql_schema', 'tags', 'critic', 'fix_applied', 'quote', 'history',
+        'criteria', 'sql_schema', 'tags', 'critic', 'insight', 'fix_applied', 'quote', 'history',
     ];
 
     protected $casts = [
@@ -35,6 +35,7 @@ class Question extends Model
         'criteria' => 'array',
         'tags' => 'array',
         'critic' => 'array',
+        'insight' => 'array',
         'history' => 'array',
         'fix_applied' => 'boolean',
     ];

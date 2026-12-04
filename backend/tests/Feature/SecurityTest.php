@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Attempt;
+use App\Models\Question;
 use App\Models\Test;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\MakesCourseData;
@@ -191,16 +192,17 @@ class SecurityTest extends TestCase
 
         $first = $this->submit($test, ['Q-1' => [0]]);
         $data = $this->get('/student/result?attempt='.$first->id)->assertOk()->viewData('appData');
-        $this->assertFalse($data['result']['showReview']);
-        $this->assertNotEmpty($data['result']['reviewNote']);
-        $this->assertArrayNotHasKey('correct', $data['attempt']['questions'][0]);
+        $this->assertFalse($data['attempt']['open']);
+        $this->assertNotEmpty($data['attempt']['note']);
         $this->get('/student/test?mode=training&attempt='.$first->id)->assertForbidden();
         $this->postJson('/api/questions/Q-1/check', ['answer' => [1], 'attempt' => $first->id])->assertForbidden();
 
         $second = $this->submit($test, ['Q-1' => [0]]);
         $data = $this->get('/student/result?attempt='.$second->id)->viewData('appData');
-        $this->assertTrue($data['result']['showReview']);
-        $this->assertSame([1], $data['attempt']['questions'][0]['correct']);
+        $this->assertTrue($data['attempt']['open']);
+        // Правильный ответ студент не видит никогда — только верно или неверно
+        $this->assertNull($data['attempt']['items'][0]['key']);
+        $this->assertSame('no', $data['attempt']['items'][0]['state']);
         $this->get('/student/test?mode=training&attempt='.$second->id)->assertOk();
         $this->postJson('/api/questions/Q-1/check', ['answer' => [1], 'attempt' => $second->id])->assertOk()->assertJson(['correct' => true]);
     }
@@ -239,9 +241,8 @@ class SecurityTest extends TestCase
         $this->makeTest('exam', [$shared]);   // тот же вопрос в новом идущем тесте
 
         $data = $this->get('/student/result?attempt='.$first->id)->assertOk()->viewData('appData');
-        $this->assertTrue($data['result']['showReview']);
-        $this->assertArrayNotHasKey('correct', $data['attempt']['questions'][0]);
-        $this->assertSame('later', $data['attempt']['questions'][0]['keyHidden']);   // откроется после другого теста
+        $this->assertTrue($data['attempt']['open']);
+        $this->assertNull($data['attempt']['items'][0]['key']);
         $this->postJson('/api/questions/Q-1/check', ['answer' => [1], 'attempt' => $first->id])->assertForbidden();
     }
 
@@ -266,7 +267,7 @@ class SecurityTest extends TestCase
         $second = Attempt::where('status', 'in_progress')->firstOrFail();
 
         // Пока вторая попытка идёт, разбор первой закрыт
-        $this->assertFalse($this->get('/student/result?attempt='.$first->id)->viewData('appData')['result']['showReview']);
+        $this->assertFalse($this->get('/student/result?attempt='.$first->id)->viewData('appData')['attempt']['open']);
 
         // Преподаватель закрыл приём: дописать ответ нельзя, попытка сдаётся с тем, что было сохранено
         $test->update(['status' => 'closed']);
@@ -274,8 +275,7 @@ class SecurityTest extends TestCase
         $data = $this->get('/student/result?attempt='.$first->id)->viewData('appData');
         $this->assertTrue($second->fresh()->isSubmitted());
         $this->assertEquals(0, $second->fresh()->score);
-        // Менять ответы уже нельзя — разбор открыт
-        $this->assertTrue($data['result']['showReview']);
+        $this->assertTrue($data['attempt']['open']);
     }
 
     public function test_sql_hints_are_hidden_while_review_is_closed(): void
@@ -284,7 +284,9 @@ class SecurityTest extends TestCase
         $first = $this->submit($test, ['Q-1' => 'SELECT * FROM students WHERE id < 5']);
 
         $data = $this->get('/student/result?attempt='.$first->id)->viewData('appData');
-        $this->assertSame([], $data['result']['results']->{'Q-1'}['criteria']);
+        $this->assertFalse($data['attempt']['open']);
+        $this->assertSame([], $data['attempt']['items']);
+        $this->assertStringNotContainsString('SELECT * FROM students"', json_encode($data, JSON_UNESCAPED_UNICODE));
     }
 
     public function test_training_check_is_rate_limited_and_answer_length_limited(): void
@@ -328,7 +330,8 @@ class SecurityTest extends TestCase
     {
         $this->singleQuestion('XSS', 0, ['text' => 'Нормализация </script><script>alert(1)</script>']);
 
-        $html = $this->actingAs($this->teacher())->get('/teacher/bank')->assertOk()->getContent();
+        $this->makeTest('m1', [Question::where('code', 'XSS')->first()])->update(['user_id' => $this->teacher()->id]);
+        $html = $this->actingAs($this->teacher())->get('/teacher/tests/m1')->assertOk()->getContent();
 
         $this->assertStringContainsString('Нормализация', $html);
         $this->assertStringNotContainsString('</script><script>alert(1)', $html);

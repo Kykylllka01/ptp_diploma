@@ -2,6 +2,8 @@
 
 Серверная часть мультиагентной системы генерации заданий и проверки развёрнутых ответов. Все экраны прототипа работают на настоящей базе MySQL, ИИ-агенты работают через LLM (сейчас DeepSeek).
 
+Версия 2.0 — новый интерфейс по макету. Как обновить или запустить с нуля — [ЗАПУСК.md](../ЗАПУСК.md).
+
 Стек: PHP 8.5, Laravel 13, MySQL 8.4, Apache 2.4 через OSPanel 6. Node.js нужен только для сборки фронта через Vite.
 
 ## Запуск в OSPanel 6
@@ -12,7 +14,7 @@
 
 1. Запустите `D:\ProgramsGames\OSPanel6\bin\ospanel.exe` — в трее появится значок.
 2. Включите модули: **MySQL → MySQL-8.4**, **HTTP → Apache**, **PHP → PHP-8.5**. То же из консоли панели: `osp on MySQL-8.4`, `osp on Apache`, `osp on PHP-8.5`; состояние — `osp status`.
-3. Откройте http://ptp.localhost и войдите (учётки ниже). Преподаватель попадает на «Обзор», студент — на «Мои тесты».
+3. Откройте http://ptp.localhost и войдите (учётки ниже). Преподаватель попадает на «Мои тесты» (главная), студент — на «Мои тесты» студента.
 
 Первый запуск на чистой базе (консоль проекта: значок → ptp.localhost → консоль):
 ```
@@ -59,7 +61,8 @@ php artisan user:create ivanova@utmn.local "Иванова Е. А." --role=teach
 | Модели | `app/Models` |
 | Экраны (Blade) | `resources/views/teacher/*`, `student/*`, шапки в `partials/`, общий `layouts/app.blade.php` |
 | Скрипты экранов | `resources/js/pages/*.js`, общий `resources/js/app.js` |
-| Данные для экранов | `app/Services/FrontendData.php` отдаёт их в шаблон как `window.APP_DATA` |
+| Данные для экранов | `app/Services/UiData.php` (интерфейс 2.0) и `app/Services/FrontendData.php` (плеер, оценка) отдают их в шаблон как `window.APP_DATA` |
+| Уведомления | `app/Services/Notifications.php` — собираются из событий, отдельно не хранятся |
 | Контроллеры страниц | `app/Http/Controllers/TeacherController.php`, `StudentController.php`, маршруты в `routes/web.php` |
 | API | `app/Http/Controllers/Api/*`, маршруты в `routes/api.php` |
 | Оценка ответов | `app/Services/GradingService.php` |

@@ -30,6 +30,9 @@ class CurrentUser
     /** Курс один; за запрос его спрашивают 4–6 раз — запоминаем (once() сбрасывается между запросами и тестами). */
     public static function course(): Course
     {
-        return once(fn () => Course::firstOrFail());
+        return once(fn () => Course::orderBy('id')->first() ?? Course::create([
+            'title' => 'Базы данных', 'semester' => 'осенний семестр',
+            'topics' => ['Реляционная модель', 'ER-моделирование', 'SQL-запросы', 'Нормализация', 'Транзакции'],
+        ]));
     }
 }

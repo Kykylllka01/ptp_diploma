@@ -20,23 +20,32 @@ class User extends Authenticatable
 
     protected $fillable = [
         'name', 'full_name', 'initials', 'avatar_path', 'role', 'group_id', 'email', 'password', 'teacher_invite_id',
+        'notifications_read_at', 'invite_token',
     ];
 
     protected $hidden = [
         'password',
         'remember_token',
         'session_key',
+        'invite_token',
     ];
 
     protected $casts = [
         'email_verified_at' => 'datetime',
         'disabled_at' => 'datetime',
+        'notifications_read_at' => 'datetime',
         'password' => 'hashed',
     ];
 
     public function isTeacher(): bool
     {
         return $this->role === self::ROLE_TEACHER;
+    }
+
+    /** Студент добавлен преподавателем по почте и ещё не перешёл по ссылке-приглашению. */
+    public function isPending(): bool
+    {
+        return $this->invite_token !== null;
     }
 
     public function isAdmin(): bool

@@ -35,6 +35,27 @@ class AttemptService
         if (! $test->isIndividual()) {
             return null;
         }
+        // Тест «с банком вопросов»: N случайных вопросов из банка теста, поровну по сложности, насколько хватает
+        if ($n = $test->bankSize()) {
+            $pool = $test->questions;
+            if ($pool->count() <= $n) {
+                return null;
+            }
+            $picked = collect();
+            $byLevel = $pool->groupBy('difficulty')->map(fn ($g) => $g->shuffle()->values());
+            while ($picked->count() < $n) {
+                foreach ($byLevel as $level => $list) {
+                    if ($picked->count() < $n && $list->isNotEmpty()) {
+                        $picked->push($list->shift());
+                        $byLevel[$level] = $list;
+                    }
+                }
+            }
+            // Порядок банка: перемешивание включается отдельной настройкой при показе
+            $order = $pool->pluck('id')->flip();
+
+            return $picked->sortBy(fn ($q) => $order[$q->id])->pluck('id')->values()->all();
+        }
         $ids = $this->examiner->assemble($test->questions, $test->settings['matrix'] ?? [], $test->settings['topics'] ?? [])
             ->pluck('id')->values()->all();
 
@@ -189,6 +210,9 @@ class AttemptService
 
                 if ($q->type === 'open' && isset($r['agent'])) {
                     $this->createReview($attempt, $answer, $q, $r['agent']);
+                    if ($test->autoGrade()) {
+                        $this->acceptAgentScore($answer->fresh());
+                    }
                 }
             }
 
@@ -261,6 +285,26 @@ class AttemptService
             'percent' => $max > 0 ? (int) round($score / $max * 100) : 0,
             'status' => $attempt->isSubmitted() ? ($allFinal ? 'confirmed' : 'submitted') : $attempt->status,
         ]);
+    }
+
+    /**
+     * Балл Оценщика становится итоговым без утверждения преподавателем: Оценщик ставит его строго
+     * по критериям вопроса (два независимых прогона, третий при расхождении, медиана).
+     */
+    public function acceptAgentScore(Answer $answer): void
+    {
+        $review = Review::where('answer_id', $answer->id)->first();
+        if (! $review || $review->status === 'confirmed') {
+            return;
+        }
+        $scores = array_map(fn ($s) => (int) ($s[0] ?? 0), $review->agent_scores ?? []);
+        $review->update([
+            'scores' => $scores,
+            'final_score' => array_sum($scores),
+            'status' => 'confirmed',
+            'confirmed_at' => now(),
+        ]);
+        $this->applyReview($review->fresh('answer'));
     }
 
     public function createReview(Attempt $attempt, Answer $answer, Question $q, array $agent): void

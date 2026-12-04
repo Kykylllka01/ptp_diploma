@@ -96,6 +96,16 @@ return [
             'runs' => 3,
             'min_runs' => 2,
         ],
+        // Наставник: сводка студенту после попытки и заметка Аналитика по ответам на вопрос.
+        // Баллы не меняет, поэтому без рассуждения и на дешёвой модели
+        'mentor' => [
+            'model' => env('LLM_MODEL_MENTOR', 'deepseek-flash'),
+            'temperature' => 0.3,
+            'max_tokens' => 3000,
+            'thinking' => false,
+            'prompt' => 'mentor-summary.v1',
+            'insight_prompt' => 'mentor-insight.v1',
+        ],
     ],
 
     // Нарезка материала на фрагменты для Аналитика (примерно 2–3 тыс. токенов)

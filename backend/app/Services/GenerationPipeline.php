@@ -11,6 +11,7 @@ use App\Models\Agent;
 use App\Models\GenerationRun;
 use App\Models\Material;
 use App\Models\Question;
+use App\Models\Test;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
@@ -504,6 +505,23 @@ class GenerationPipeline
         $run->save();
     }
 
+    /**
+     * Запуск из теста: вопрос сразу попадает в банк этого теста. Без замечаний Критика он готов к работе,
+     * с замечанием — помечается «Правка от Критика», преподаватель смотрит его в карточке.
+     */
+    private function attachToTest(GenerationRun $run, Question $q, array $verdict): void
+    {
+        $testId = (int) ($run->params['test_id'] ?? 0);
+        if (! $testId || ! ($test = Test::find($testId))) {
+            return;
+        }
+        if ($verdict['verdict'] !== 'dispute') {
+            $q->update(['status' => 'approved']);
+        }
+        $position = (int) $test->questions()->max('position');
+        $test->questions()->syncWithoutDetaching([$q->id => ['position' => $position + 1]]);
+    }
+
     private function store(GenerationRun $run, Material $m, array $draft, array $verdict): Question
     {
         $q = new Question(array_merge($draft, [
@@ -526,6 +544,7 @@ class GenerationPipeline
         for ($try = 1; ; $try++) {
             try {
                 $q->save();
+                $this->attachToTest($run, $q, $verdict);
 
                 return $q;
             } catch (UniqueConstraintViolationException $e) {
