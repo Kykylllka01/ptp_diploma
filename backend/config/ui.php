@@ -1,11 +1,10 @@
 <?php
 
 return [
-    /*
-    | Регистрация открыта всем. Почта на этих доменах (и поддоменах) регистрируется как студент,
-    | остальные — как преподаватель. Студент с другой почтой становится студентом, если вводит код группы.
-    */
-    'student_domains' => array_filter(array_map('trim', explode(',', (string) env('STUDENT_EMAIL_DOMAINS', 'study.utmn.ru')))),
+    'material_url_hosts' => array_values(array_filter(array_map(
+        fn (string $host) => strtolower(trim($host)),
+        explode(',', (string) env('MATERIAL_URL_HOSTS', '')),
+    ))),
 
     /*
     | Кнопка «Войти с учётной записью ТюмГУ». Пока университетский вход (SSO) не подключён, адрес пустой,

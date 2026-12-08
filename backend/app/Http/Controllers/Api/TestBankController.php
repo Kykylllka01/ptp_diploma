@@ -286,7 +286,9 @@ class TestBankController extends Controller
             'proctoring' => 'sometimes|boolean',
             'training' => 'sometimes|boolean',
             'groups' => 'sometimes|array|max:50',
-            'groups.*' => ['integer', Rule::exists('student_groups', 'id')->where('course_id', $test->course_id)],
+            'groups.*' => ['integer', Rule::exists('student_groups', 'id')->where('course_id', $test->course_id)
+                ->where(fn ($query) => $query->where('user_id', CurrentUser::teacher()->id)
+                    ->orWhereIn('id', $test->groups()->pluck('student_groups.id')))],
         ], ['title.min' => 'Название не может быть пустым']);
 
         $started = $test->attempts()->exists();

@@ -10,10 +10,8 @@
       <input class="input" name="name" value="{{ old('name') }}" autocomplete="name" placeholder="Фамилия и имя" aria-label="Фамилия и имя" required autofocus>
       <input class="input" type="email" name="email" value="{{ old('email') }}" autocomplete="email" placeholder="Почта" aria-label="Почта" required>
       <input class="input" type="password" name="password" autocomplete="new-password" placeholder="Пароль — не короче 8 символов" aria-label="Пароль" required minlength="8">
-      @php $hasCode = old('code', $code) !== ''; @endphp
-      <button type="button" class="linkbtn" data-code-toggle @if ($hasCode) hidden @endif style="align-self:flex-start">+ У меня есть код группы</button>
-      <input class="input" name="code" id="code" value="{{ old('code', $code) }}" placeholder="Код группы от преподавателя" aria-label="Код группы" autocomplete="off" @unless ($hasCode) hidden @endunless style="text-transform:uppercase;letter-spacing:.06em">
-      <p class="hint" style="margin:0">Студенческая почта (@study.utmn.ru) или код группы — аккаунт студента. Другая почта — аккаунт преподавателя.</p>
+      <input class="input" name="code" id="code" value="{{ old('code', $code) }}" placeholder="Код группы от преподавателя" aria-label="Код группы" autocomplete="off" required style="text-transform:uppercase;letter-spacing:.06em">
+      <p class="hint" style="margin:0">Студенту нужен код группы от преподавателя. Учётные записи преподавателей создаёт администратор.</p>
       <button type="submit" class="btn btn--primary btn--lg btn--block" style="min-height:50px">Создать аккаунт</button>
       @if (! empty($ssoUrl))
         <a class="sso" href="{{ $ssoUrl }}"><span class="logo__pill">ТюмГУ</span>Войти с учётной записью ТюмГУ</a>

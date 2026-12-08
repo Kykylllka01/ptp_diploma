@@ -4,7 +4,7 @@ namespace App\Agents\Text;
 
 use App\Agents\Contracts\TextExtractor;
 use App\Models\Material;
-use Illuminate\Support\Facades\Http;
+use App\Support\MaterialUrl;
 use Illuminate\Support\Facades\Storage;
 use Smalot\PdfParser\Parser as PdfParser;
 use Throwable;
@@ -252,7 +252,7 @@ class DocumentTextExtractor implements TextExtractor
 
     private function url(Material $m): array
     {
-        $html = Http::timeout(30)->withHeaders(['User-Agent' => 'Mozilla/5.0 (UTMN tests)'])->get($m->url)->throw()->body();
+        $html = MaterialUrl::fetch($m->url);
         if (preg_match('/<title[^>]*>(.*?)<\/title>/si', $html, $t) && $m->title === $m->url) {
             $m->title = mb_substr(trim(html_entity_decode($t[1])), 0, 255);
             $m->save();

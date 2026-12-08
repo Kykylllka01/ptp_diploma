@@ -47,6 +47,9 @@ class UxPolishTest extends TestCase
     public function test_teacher_issues_temporary_password_to_student(): void
     {
         $student = $this->student();
+        $colleague = \App\Models\User::create(['name' => 'Преподаватель 2', 'email' => 'teacher2@utmn.local',
+            'password' => 'test-only-password', 'role' => \App\Models\User::ROLE_TEACHER]);
+        $this->actingAs($colleague)->postJson('/api/students/'.$student->id.'/password')->assertForbidden();
         $student->forceFill(['remember_token' => 'old-token'])->save();
         $r = $this->actingAs($this->teacher())->postJson('/api/students/'.$student->id.'/password')->assertOk()->json();
         $this->assertMatchesRegularExpression('/^[a-z2-9]{10}$/', $r['password']);

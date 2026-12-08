@@ -72,7 +72,7 @@ class UiController extends Controller
             foreach ($sheets as $group => $rows) {
                 $out .= count($sheets) > 1 ? $this->csvLine([$group]) : '';
                 foreach ($rows as $r) {
-                    $out .= $this->csvLine(array_map(fn ($v) => is_float($v) ? str_replace('.', ',', (string) $v) : $v, $r));
+                    $out .= $this->csvLine($r);
                 }
                 $out .= "\r\n";
             }
@@ -199,6 +199,9 @@ class UiController extends Controller
         }
         $sent = false;
         if ($user) {
+            if ($user->group) {
+                $this->ownGroup($user->group);
+            }
             if ($user->attempts()->where('status', 'in_progress')->exists()) {
                 return response()->json(['message' => 'Студент сейчас проходит тест — добавьте его после сдачи'], 409);
             }
@@ -235,8 +238,7 @@ class UiController extends Controller
 
     public function questionStats(Request $request, Question $question)
     {
-        $this->ownCourse($question);
-        $test = $request->filled('test') ? Test::where('code', $request->query('test'))->first() : null;
+        $test = $this->questionTest($request, $question);
 
         return $this->ui->questionStats($question, $test);
     }
@@ -244,12 +246,7 @@ class UiController extends Controller
     /** Заметка Аналитика по ответам на вопрос (агент «Наставник»). Пересчитывается, когда появились новые ответы. */
     public function questionInsight(Request $request, Question $question, MentorAgent $mentor)
     {
-        $this->ownCourse($question);
-        $test = $request->filled('test') ? Test::where('code', $request->query('test'))->firstOrFail() : null;
-        if ($test) {
-            $this->ownCourse($test);
-            abort_unless($test->questions()->whereKey($question->id)->exists(), 404);
-        }
+        $test = $this->questionTest($request, $question);
         $answers = $this->ui->questionAnswers($question, $test);
         $fingerprint = $this->ui->insightFingerprint($question, $answers);
         if (($question->insight['test_id'] ?? null) === $test?->id
@@ -326,15 +323,36 @@ class UiController extends Controller
         ]);
     }
 
+    private function questionTest(Request $request, Question $question): Test
+    {
+        $data = $request->validate(['test' => 'required|string|max:20']);
+        $this->ownCourse($question);
+        $test = Test::where('code', $data['test'])->firstOrFail();
+        $this->ownCourse($test);
+        abort_unless($test->user_id === CurrentUser::teacher()->id, 403);
+        abort_unless($test->questions()->whereKey($question->id)->exists(), 404);
+
+        return $test;
+    }
+
     private function ownGroup(Group $group): void
     {
         abort_unless($group->course_id === CurrentUser::course()->id, 404);
-        abort_unless($group->user_id === null || $group->user_id === CurrentUser::teacher()->id, 403, 'Это группа другого преподавателя');
+        abort_unless($group->user_id === CurrentUser::teacher()->id, 403, 'Это группа другого преподавателя');
     }
 
     private function csvLine(array $cells): string
     {
-        return implode(';', array_map(fn ($c) => '"'.str_replace('"', '""', (string) $c).'"', $cells))."\r\n";
+        $escaped = array_map(static function ($value) {
+            $cell = is_float($value) ? str_replace('.', ',', (string) $value) : (string) $value;
+            if (is_string($value) && preg_match('/^(?:[\t\r\n]|[\p{Z}\s\x{FEFF}]*[=+@\-＝＋＠－])/u', $cell)) {
+                $cell = "'".$cell;
+            }
+
+            return '"'.str_replace('"', '""', $cell).'"';
+        }, $cells);
+
+        return implode(';', $escaped)."\r\n";
     }
 
     /** Письмо со ссылкой, если почта настроена (MAIL_MAILER не log/array). Иначе ссылку копирует преподаватель. */

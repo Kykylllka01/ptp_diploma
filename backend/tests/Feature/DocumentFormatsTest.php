@@ -36,6 +36,19 @@ class DocumentFormatsTest extends TestCase
         return (new DocumentTextExtractor())->extract(new Material(['kind' => $kind, 'file_path' => 'materials/'.$fixture]));
     }
 
+    public function test_website_import_requires_a_configured_https_source(): void
+    {
+        \Illuminate\Support\Facades\Http::fake();
+        $this->actingAs($this->teacher())->postJson('/api/materials', ['url' => 'https://example.org/lesson'])
+            ->assertUnprocessable()->assertJsonValidationErrors('url');
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+
+        config(['ui.material_url_hosts' => ['example.org']]);
+        $this->assertSame('https://example.org/lesson', (string) \App\Support\MaterialUrl::approved('https://example.org/lesson'));
+        $this->assertNull(\App\Support\MaterialUrl::approved('http://example.org/lesson'));
+        $this->assertNull(\App\Support\MaterialUrl::approved('https://www.example.org/lesson'));
+    }
+
     public static function documents(): array
     {
         return [['word97.doc'], ['word.rtf'], ['writer.odt']];

@@ -94,6 +94,8 @@ class GroupController extends Controller
     public function resetPassword(User $user)
     {
         abort_unless($user->role === User::ROLE_STUDENT, 404);
+        abort_unless($user->group, 404);
+        $this->ownGroup($user->group);
         // Без похожих символов (0/o, 1/l/i): пароль диктуют или переписывают с экрана
         $alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
         $password = '';
@@ -108,5 +110,6 @@ class GroupController extends Controller
     private function ownGroup(Group $group): void
     {
         abort_unless($group->course_id === CurrentUser::course()->id, 404);
+        abort_unless($group->user_id === CurrentUser::teacher()->id, 403);
     }
 }

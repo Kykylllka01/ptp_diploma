@@ -42,6 +42,11 @@ class GradeOpenAnswer implements ShouldQueue
         if (! $answer || $answer->is_final) {
             return;
         }
+        if (! $answer->attempt->test->autoGrade()) {
+            $attempts->prepareManualReview($answer->attempt, $answer, $answer->question);
+            $attempts->recalculate($answer->attempt);
+            return;
+        }
         AgentLlm::context(['answer_id' => $answer->id]);
         try {
             $r = $grading->grade($answer->question, (string) ($answer->value ?? ''));

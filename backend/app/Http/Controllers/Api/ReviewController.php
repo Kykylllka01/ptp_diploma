@@ -16,7 +16,7 @@ class ReviewController extends Controller
     {
         $test = $review->answer?->attempt?->test;
         abort_unless($test && (int) $test->course_id === (int) CurrentUser::course()->id, 404);
-        abort_unless($test->isOwnedBy(CurrentUser::teacher()), 403, 'Оценку подтверждает автор теста: '.($test->author?->name ?? 'другой преподаватель'));
+        abort_unless($test->user_id === CurrentUser::teacher()->id, 403, 'Оценку подтверждает автор теста');
         $criteria = $review->question->criteria ?: [['Ответ', $review->question->points]];
         $max = array_sum(array_column($criteria, 1));
         // По баллу на каждый критерий и не больше его максимума — иначе студент увидит «5 / 2»

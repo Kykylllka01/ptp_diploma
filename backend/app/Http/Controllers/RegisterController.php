@@ -10,9 +10,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rules\Password;
 
 /**
- * Открытая регистрация (2.0): зарегистрироваться может любой — без приглашения администратора.
- * Роль определяется по почте: студенческие домены (config ui.student_domains, по умолчанию study.utmn.ru)
- * и все, кто ввёл код группы, — студенты; остальные — преподаватели.
+ * Самостоятельная регистрация студента по коду группы.
  * Студент, которого преподаватель добавил по почте, входит по ссылке-приглашению /invite/{token}.
  */
 class RegisterController extends Controller
@@ -33,7 +31,7 @@ class RegisterController extends Controller
             'name' => 'required|string|max:120',
             'email' => 'required|email:rfc|max:150|unique:users,email',
             'password' => ['required', Password::min(8)],
-            'code' => 'nullable|string|max:200',
+            'code' => 'required|string|max:200',
         ], [
             'name.required' => 'Укажите фамилию и имя',
             'email.required' => 'Укажите почту',
@@ -41,17 +39,14 @@ class RegisterController extends Controller
             'email.unique' => 'Эта почта уже зарегистрирована — войдите с ней',
             'password.required' => 'Придумайте пароль',
             'password.min' => 'Пароль — не короче 8 символов',
+            'code.required' => 'Введите код группы, который дал преподаватель',
         ]);
 
-        $group = null;
-        if (filled($data['code'] ?? null)) {
-            $group = Group::where('invite_code', $this->normalize($data['code']))->where('invite_open', true)->first();
-            if (! $group) {
-                return back()->withInput($request->except('password'))->withErrors(['code' => 'Такого кода группы нет — проверьте его у преподавателя']);
-            }
+        $group = Group::where('invite_code', $this->normalize($data['code']))->where('invite_open', true)->first();
+        if (! $group) {
+            return back()->withInput($request->except('password'))->withErrors(['code' => 'Такого кода группы нет — проверьте его у преподавателя']);
         }
 
-        $role = $group || self::isStudentEmail($data['email']) ? User::ROLE_STUDENT : User::ROLE_TEACHER;
         [$name, $full, $initials] = self::names($data['name']);
         $user = User::create([
             'name' => $name,
@@ -59,8 +54,8 @@ class RegisterController extends Controller
             'initials' => $initials,
             'email' => $data['email'],
             'password' => $data['password'],
-            'role' => $role,
-            'group_id' => $group?->id,
+            'role' => User::ROLE_STUDENT,
+            'group_id' => $group->id,
         ]);
         // Курс один на всех: создаётся при первой регистрации, если сидер ещё не запускали
         CurrentUser::course();
@@ -68,11 +63,7 @@ class RegisterController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
 
-        if ($role === User::ROLE_TEACHER) {
-            return redirect()->route('teacher.home');
-        }
-
-        return view('auth.register-done', ['title' => 'Готово', 'group' => $group?->name]);
+        return view('auth.register-done', ['title' => 'Готово', 'group' => $group->name]);
     }
 
     /** Студент, добавленный преподавателем по почте: задаёт пароль и входит. */
@@ -96,19 +87,6 @@ class RegisterController extends Controller
         $request->session()->regenerate();
 
         return redirect()->route('student.tests');
-    }
-
-    public static function isStudentEmail(string $email): bool
-    {
-        $domain = mb_strtolower((string) substr(strrchr($email, '@') ?: '', 1));
-        foreach (config('ui.student_domains', []) as $d) {
-            $d = mb_strtolower(trim($d));
-            if ($d !== '' && ($domain === $d || str_ends_with($domain, '.'.$d))) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /** «абрамова дарья» → [«Абрамова Дарья», «Дарья», «ДА»]. */

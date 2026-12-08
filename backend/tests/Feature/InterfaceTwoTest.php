@@ -127,9 +127,13 @@ class InterfaceTwoTest extends TestCase
 
     public function test_another_teacher_cannot_touch_my_test(): void
     {
-        $this->ownTest('m1', [$this->singleQuestion('Q-1')]);
+        $test = $this->ownTest('m1', [$this->singleQuestion('Q-1')]);
+        $this->actingAs($this->student());
+        $attempt = $this->submit($test, ['Q-1' => [0]]);
         $other = User::create(['name' => 'Другой Преподаватель', 'email' => 'other@utmn.ru', 'password' => 'secret123', 'role' => User::ROLE_TEACHER]);
         $this->actingAs($other);
+        $this->get('/teacher/attempts/'.$attempt->id)->assertForbidden();
+        $this->getJson('/api/questions/Q-1/stats?test=m1')->assertForbidden();
         $this->patchJson('/api/tests/m1', ['title' => 'Чужое'])->assertStatus(403);
         $this->deleteJson('/api/tests/m1')->assertStatus(403);
         $this->assertSame('Тест m1', Test::where('code', 'm1')->value('title'));
@@ -137,17 +141,12 @@ class InterfaceTwoTest extends TestCase
 
     // ───────────── регистрация ─────────────
 
-    public function test_role_comes_from_email_domain_or_group_code(): void
+    public function test_registration_requires_group_code_and_creates_only_students(): void
     {
-        $this->post('/register', ['name' => 'иванова анна', 'email' => 'Anna@study.utmn.ru', 'password' => 'password1'])->assertOk();
-        $anna = User::where('email', 'anna@study.utmn.ru')->firstOrFail();
-        $this->assertSame(User::ROLE_STUDENT, $anna->role);
-        $this->assertSame('Иванова Анна', $anna->name);
-        $this->post('/logout');
-
-        $this->post('/register', ['name' => 'Петров Пётр', 'email' => 'petrov@utmn.ru', 'password' => 'password1'])->assertRedirect(route('teacher.home'));
-        $this->assertSame(User::ROLE_TEACHER, User::where('email', 'petrov@utmn.ru')->value('role'));
-        $this->post('/logout');
+        $this->post('/register', ['name' => 'Иванова Анна', 'email' => 'anna@study.utmn.ru', 'password' => 'password1'])->assertSessionHasErrors('code');
+        $this->post('/register', ['name' => 'Петров Пётр', 'email' => 'petrov@utmn.ru', 'password' => 'password1'])->assertSessionHasErrors('code');
+        $this->assertDatabaseMissing('users', ['email' => 'petrov@utmn.ru']);
+        $this->assertGuest();
 
         $group = $this->group('Группа 1');
         $group->update(['invite_code' => 'abc12345', 'invite_open' => true]);
@@ -324,9 +323,12 @@ class InterfaceTwoTest extends TestCase
             'reference' => 'Структура для быстрого поиска.', 'criteria' => [['Определение', 2], ['Пример', 1]]]);
         $test = $this->ownTest('m1', [$open]);
         $test->update(['settings' => array_merge($test->settings ?? [], ['auto_grade' => false])]);
+        config(['agents.driver' => 'llm']);
+        \Illuminate\Support\Facades\Queue::fake([\App\Jobs\GradeOpenAnswer::class]);
         $this->actingAs($this->student());
         $attempt = $this->submit($test, ['Q-9' => 'Это структура для быстрого поиска строк.']);
         $this->assertSame('submitted', $attempt->fresh()->status);
+        \Illuminate\Support\Facades\Queue::assertNotPushed(\App\Jobs\GradeOpenAnswer::class);
 
         $review = Review::firstOrFail();
         $this->actingAs($this->teacher());
@@ -404,6 +406,9 @@ class InterfaceTwoTest extends TestCase
         $body = $csv->baseResponse instanceof \Symfony\Component\HttpFoundation\StreamedResponse ? $csv->streamedContent() : $csv->getContent();
         $this->assertStringContainsString($this->student()->name, $body);
         $this->assertStringNotContainsString('отлично', mb_strtolower($body));
+        $test->update(['title' => ' +Учебная ведомость']);
+        $csv = $this->get('/api/journal/export?format=csv&groups[]='.$gid.'&tests[]=m1')->assertOk();
+        $this->assertStringContainsString('"\' +Учебная ведомость', $csv->getContent());
 
         $xlsx = $this->get('/api/journal/export?format=xlsx&groups[]='.$gid.'&tests[]=m1')->assertOk();
         $this->assertStringContainsString('spreadsheetml', (string) $xlsx->headers->get('content-type'));

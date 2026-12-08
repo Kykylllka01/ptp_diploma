@@ -38,7 +38,7 @@
           '<div class="mats" id="mats">' + st.mats.map(matHtml).join('') +
           '<label class="mat mat--add" id="drop" tabindex="0"><span class="plus">' + ic('plus', 18) + '</span><span>Добавить</span><small>или перетащите сюда</small>' +
             '<input type="file" id="file" accept="' + esc(M.accept) + '" multiple hidden></label></div>' +
-          '<button type="button" class="linkbtn mt-s" id="add-link">+ ссылка на страницу</button></div>' +
+          (M.materialUrlEnabled ? '<button type="button" class="linkbtn mt-s" id="add-link">+ ссылка на страницу</button>' : '') + '</div>' +
         '<div class="row" style="gap:16px"><span class="small" style="font-weight:600">Сколько вопросов</span>' +
           '<span class="stepper"><button type="button" data-step="-1" aria-label="Меньше">−</button><input type="number" id="count" min="1" max="60" value="' + st.count + '" aria-label="Сколько вопросов"><button type="button" data-step="1" aria-label="Больше">+</button></span></div>' +
         '<div><button type="button" class="disclose" id="more" aria-expanded="' + st.more + '">' + ic('chev', 14, 2.4) + 'Дополнительно <span class="xsmall muted" style="font-weight:400">сложность</span></button>' +

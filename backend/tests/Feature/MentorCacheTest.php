@@ -24,7 +24,7 @@ class MentorCacheTest extends TestCase
     {
         $question = $this->singleQuestion('Q-A');
         $student = $this->student();
-        $test = $this->makeTest('insight', [$question]);
+        $test = $this->makeTest('insight', [$question], ['user_id' => $this->teacher()->id]);
         $attempt = $test->attempts()->create(['user_id' => $student->id, 'status' => 'confirmed']);
         $answer = $attempt->answers()->create(['question_id' => $question->id, 'value' => [0], 'score' => 1, 'max_score' => 1]);
         $this->mock(MentorAgent::class)->shouldReceive('insight')->twice()->andReturn('Первый разбор', 'Обновлённый разбор');

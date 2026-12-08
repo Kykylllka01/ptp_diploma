@@ -190,6 +190,10 @@ class AttemptService
         DB::transaction(function () use ($attempt, $test, $answers, $deferOpen, &$deferred) {
             foreach ($attempt->questionList() as $q) {
                 $answer = $answers->get($q->id) ?? new Answer(['attempt_id' => $attempt->id, 'question_id' => $q->id]);
+                if ($q->type === 'open' && ! $test->autoGrade() && GradingService::isAnswered($answer->value)) {
+                    $this->prepareManualReview($attempt, $answer, $q);
+                    continue;
+                }
                 if ($deferOpen && $q->type === 'open' && GradingService::isAnswered($answer->value)) {
                     $answer->fill([
                         'score' => 0,
@@ -305,6 +309,23 @@ class AttemptService
             'confirmed_at' => now(),
         ]);
         $this->applyReview($review->fresh('answer'));
+    }
+
+    public function prepareManualReview(Attempt $attempt, Answer $answer, Question $question): void
+    {
+        $criteria = $question->criteria ?: [['Ответ', $question->points]];
+        $answer->fill([
+            'score' => 0,
+            'max_score' => $question->points,
+            'is_final' => false,
+            'criteria' => array_map(fn ($item) => [0, $item[1], $item[0].': ждёт проверки преподавателем'], $criteria),
+        ])->save();
+        $this->createReview($attempt, $answer, $question, [
+            'highlighted' => e((string) $answer->value),
+            'confidence' => 0,
+            'scores' => [],
+            'comment' => 'Ожидает ручной проверки преподавателем',
+        ]);
     }
 
     public function createReview(Attempt $attempt, Answer $answer, Question $q, array $agent): void

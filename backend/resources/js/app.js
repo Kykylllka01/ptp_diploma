@@ -1307,11 +1307,9 @@
   Object.assign(A, { reviewItems: reviewItems, reviewTabs: reviewTabs, reviewTop: topCard });
 })();
 
-/* Вход и регистрация: кнопка ТюмГУ без подключённого SSO и поле кода группы */
+/* Вход и регистрация: подсказка о подключении SSO */
 (function () {
   document.addEventListener('click', function (e) {
     if (e.target.closest('[data-sso]')) { var n = document.getElementById('sso-note'); if (n) n.hidden = false; }
-    var t = e.target.closest('[data-code-toggle]');
-    if (t) { t.hidden = true; var c = document.getElementById('code'); c.hidden = false; c.focus(); }
   });
 })();

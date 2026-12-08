@@ -173,9 +173,13 @@
     s.el.querySelector('.mx__body').style.padding = '0';
     function group() { return gs.filter(function (g) { return g.id === cur; })[0]; }
     function column(tid) { return group().students.map(function (st) { var c = st.cells[tid]; return c ? c.points : ''; }).join('\n'); }
+    function spreadsheetLabel(value) {
+      var label = String(value).replace(/[\t\r\n]/g, ' ');
+      return /^\s*[=+@\-＝＋＠－]/u.test(label) ? "'" + label : label;
+    }
     function all() {
-      return ['ФИО'].concat(ts.map(function (t) { return t.title; })).join('\t') + '\n' +
-        group().students.map(function (st) { return [st.name].concat(ts.map(function (t) { var c = st.cells[t.id]; return c ? c.points : ''; })).join('\t'); }).join('\n');
+      return ['ФИО'].concat(ts.map(function (t) { return spreadsheetLabel(t.title); })).join('\t') + '\n' +
+        group().students.map(function (st) { return [spreadsheetLabel(st.name)].concat(ts.map(function (t) { var c = st.cells[t.id]; return c ? c.points : ''; })).join('\t'); }).join('\n');
     }
     function copy(text, done) { A.copyText(text).then(function () { A.toast(done); }, function () { A.toast('Не удалось скопировать', true); }); }
     function draw() {

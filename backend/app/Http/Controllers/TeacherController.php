@@ -47,6 +47,7 @@ class TeacherController extends Controller
     {
         return $this->page('create-ai', 'Новый тест', 'home', $this->ui->teacherBase() + [
             'defaultCount' => 10,
+            'materialUrlEnabled' => config('ui.material_url_hosts') !== [],
             'accept' => '.pdf,.docx,.doc,.rtf,.pptx,.ppt,.odt,.odp,.txt,.md',
         ]);
     }
@@ -132,6 +133,7 @@ class TeacherController extends Controller
     {
         $attempt->load('test', 'user.group');
         abort_unless($attempt->test->course_id === CurrentUser::course()->id && $attempt->isSubmitted(), 404);
+        abort_unless($attempt->test->user_id === CurrentUser::teacher()->id, 403);
 
         return $this->page('attempt', 'Ответы: '.$attempt->user->name, 'journal', $this->ui->teacherBase()
             + $this->ui->studentReview($attempt, true) + ['backUrl' => route('teacher.test.analytics', $attempt->test)]);

@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('guest')->group(function () {
     Route::get('login', [AuthController::class, 'show'])->name('login');
     Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
-    // Регистрация открыта всем: роль — по почте (студенческий домен или код группы — студент, иначе преподаватель)
+    // Самостоятельная регистрация студента по коду группы
     Route::get('register', [RegisterController::class, 'show'])->name('register')->middleware('throttle:300,1,register');
     Route::post('register', [RegisterController::class, 'store'])->middleware('throttle:join');
     Route::get('forgot', [AuthController::class, 'forgot'])->name('forgot');

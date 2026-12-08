@@ -78,7 +78,11 @@ class MaterialController extends Controller
                     $fail('Поддерживаются только файлы PDF, DOCX, DOC, ODT, RTF, PPTX, PPT, ODP, TXT и MD.');
                 }
             }],
-            'url' => 'required_without_all:file,text|nullable|url:http,https|max:1000',
+            'url' => ['bail', 'required_without_all:file,text', 'nullable', 'url:https', 'max:1000', function ($attribute, $value, $fail) {
+                if (\App\Support\MaterialUrl::approved($value) === null) {
+                    $fail('Домен ссылки не разрешён. Загрузите файл или вставьте текст.');
+                }
+            }],
             'text' => 'required_without_all:file,url|nullable|string|max:500000',
             'title' => 'nullable|string|max:255',
         ]);
@@ -94,7 +98,7 @@ class MaterialController extends Controller
         } elseif ($request->filled('url')) {
             $material->title = $request->input('title') ?: $request->url;
             $material->kind = 'URL';
-            $material->url = $request->url;
+            $material->url = (string) \App\Support\MaterialUrl::approved($request->url);
         } else {
             $material->title = $request->input('title') ?: 'Текст из буфера обмена';
             $material->kind = 'TXT';
