@@ -14,7 +14,7 @@ interface WriterAgent
      * Порция — один запрос к модели; конвейер выполняет их по одной, частями запуска.
      *
      * @param  array  $analysis  результат AnalystAgent::analyze()
-     * @param  array  $params  types[], difficulty (easy|medium|hard|mixed), bloom[], count
+     * @param  array  $params  types[], difficulty (список уровней или easy|medium|hard|mixed), bloom[], count
      * @return array<int, array{slots: array}> порции; кроме slots агент кладёт в них то, что нужно write()
      */
     public function plan(array $analysis, array $params, int $count): array;

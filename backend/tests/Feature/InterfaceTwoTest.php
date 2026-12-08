@@ -63,6 +63,27 @@ class InterfaceTwoTest extends TestCase
         $this->get('/')->assertRedirect(route('student.tests'));
     }
 
+    public function test_mistake_practice_only_appears_when_an_incorrect_question_can_be_checked(): void
+    {
+        $question = $this->singleQuestion('Q-practice');
+        $test = $this->ownTest('practice', [$question], ['attempts_allowed' => 1]);
+        $test->update(['settings' => ['review' => 'answers']]);
+        $this->actingAs($this->student());
+        $attempt = $this->submit($test, ['Q-practice' => [1]]);
+        $practice = '/student/test?mode=training&attempt='.$attempt->id;
+
+        $this->assertNull($this->get('/student/results')->assertOk()->viewData('appData')['practiceUrl']);
+        $this->get($practice)->assertForbidden();
+
+        $test->update(['settings' => ['review' => 'full']]);
+        $data = $this->get('/student/results')->assertOk()->viewData('appData');
+        $this->assertStringContainsString('mode=training', $data['practiceUrl']);
+        $this->assertSame(1, $data['practiceCount']);
+        $this->get($practice)->assertOk();
+        $this->postJson('/api/questions/'.$question->code.'/check', ['attempt' => $attempt->id, 'answer' => [0]])
+            ->assertOk()->assertJson(['correct' => true]);
+    }
+
     public function test_auth_screens_open(): void
     {
         foreach (['/login', '/register', '/register?code=abc123', '/forgot', '/invite/nope'] as $url) {
@@ -140,6 +161,23 @@ class InterfaceTwoTest extends TestCase
     }
 
     // ───────────── тест: создание, банк, публикация ─────────────
+
+    public function test_empty_question_blocks_publishing_and_reopening(): void
+    {
+        $this->actingAs($this->teacher());
+        $draft = $this->postJson('/api/tests', ['title' => 'Пустой вопрос', 'format' => 'classic'])->assertOk();
+        $code = $draft->json('test.id');
+        $this->patchJson("/api/tests/$code", ['groups' => [$this->student()->group_id]])->assertOk();
+        $this->postJson("/api/tests/$code/bank", ['type' => 'single'])->assertOk();
+
+        foreach ([['check' => true], []] as $request) {
+            $this->postJson("/api/tests/$code/publish", $request)->assertOk()
+                ->assertJsonFragment(['level' => 'red', 'title' => 'Заполните текст вопросов', 'code' => 'questions'])
+                ->assertJsonPath('published', false);
+        }
+        $this->postJson("/api/tests/$code/status", ['status' => 'running'])->assertUnprocessable();
+        $this->assertSame('draft', Test::where('code', $code)->value('status'));
+    }
 
     public function test_teacher_creates_bank_test_fills_it_and_publishes(): void
     {
@@ -292,11 +330,19 @@ class InterfaceTwoTest extends TestCase
 
         $review = Review::firstOrFail();
         $this->actingAs($this->teacher());
+        $gid = $this->student()->group_id;
+        $transfer = ['groups' => [$gid], 'tests' => ['m1']];
+        $this->getJson('/api/journal/export?format=csv&groups[]='.$gid.'&tests[]=m1')->assertConflict();
+        $this->postJson('/api/journal/transferred', $transfer)->assertConflict();
+        $this->assertNull($test->fresh()->settings['transferred'] ?? null);
         $this->get('/teacher/attempts/'.$attempt->id)->assertOk();
         $this->patchJson('/api/reviews/'.$review->id, ['scores' => [5, 1]])->assertStatus(422);
         $this->patchJson('/api/reviews/'.$review->id, ['scores' => [2, 0]])->assertOk();
         $this->assertSame('confirmed', $attempt->fresh()->status);
         $this->assertEquals(2, Answer::where('attempt_id', $attempt->id)->value('score'));
+        $this->get('/api/journal/export?format=csv&groups[]='.$gid.'&tests[]=m1')->assertOk();
+        $this->postJson('/api/journal/transferred', $transfer)->assertOk()
+            ->assertJsonPath('transferred.m1.'.$gid, now()->format('d.m.Y'));
     }
 
     // ───────────── группы ─────────────

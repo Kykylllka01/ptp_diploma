@@ -329,7 +329,7 @@ class TestBankController extends Controller
             }
             if (array_key_exists('training', $data)) {
                 $update['graded'] = ! $data['training'];
-                if ($test->status !== 'draft') {
+                if (in_array($test->status, ['running', 'training'], true)) {
                     $update['status'] = $data['training'] ? 'training' : 'running';
                 }
                 $settings['publish_as'] = $data['training'] ? 'training' : 'running';
@@ -374,6 +374,9 @@ class TestBankController extends Controller
         if ($data['status'] === 'draft' && $test->attempts()->exists()) {
             return response()->json(['message' => 'Тест уже проходили — вернуть его в черновики нельзя'], 409);
         }
+        if ($data['status'] === 'running' && ($problem = $this->questionContentProblem($test))) {
+            return response()->json(['message' => $problem['title']], 422);
+        }
         $update = ['status' => $data['status']];
         if ($data['status'] === 'running' && $test->deadline_at?->isPast()) {
             $update['deadline_at'] = now()->addWeek()->setTime(23, 59);
@@ -383,7 +386,7 @@ class TestBankController extends Controller
         return ['test' => $this->ui->testHead($test->fresh())];
     }
 
-    /** Обложка: загрузить картинку или собрать узор по названию («Сгенерировать с ИИ» без модели картинок). */
+    /** Обложка: загрузить картинку или собрать узор по названию. */
     public function cover(Request $request, Test $test)
     {
         $this->author($test);
@@ -440,8 +443,8 @@ class TestBankController extends Controller
     {
         $out = [];
         $count = $test->questions()->count();
-        if ($count === 0) {
-            $out[] = ['level' => 'red', 'code' => 'questions', 'title' => 'В банке нет вопросов', 'text' => 'Студенту нечего проходить'];
+        if ($problem = $this->questionContentProblem($test)) {
+            $out[] = $problem;
         }
         if ($test->groups()->doesntExist() && $test->audience === 'groups') {
             $out[] = ['level' => 'red', 'code' => 'groups', 'title' => 'Не выбрана группа', 'text' => 'Тест никто не увидит'];
@@ -467,6 +470,20 @@ class TestBankController extends Controller
         return $out;
     }
 
+    private function questionContentProblem(Test $test): ?array
+    {
+        $texts = $test->questions()->pluck('questions.text');
+        if ($texts->isEmpty()) {
+            return ['level' => 'red', 'code' => 'questions', 'title' => 'В банке нет вопросов', 'text' => 'Студенту нечего проходить'];
+        }
+        $blank = $texts->filter(fn ($text) => ! preg_match('/\S/u', (string) $text))->count();
+        if ($blank) {
+            return ['level' => 'red', 'code' => 'questions', 'title' => 'Заполните текст вопросов', 'text' => 'Без текста: '.$blank];
+        }
+
+        return null;
+    }
+
     private function validateGeneration(Request $request, bool $withTitle): array
     {
         $data = $request->validate([
@@ -490,7 +507,7 @@ class TestBankController extends Controller
             abort(response()->json(['message' => 'В материалах не найден текст — загрузите PDF с текстовым слоем, DOCX или PPTX'], 422));
         }
         $levels = array_values(array_unique($data['difficulty'] ?? []));
-        $data['difficulty'] = count($levels) === 1 ? $levels[0] : 'mixed';
+        $data['difficulty'] = $levels ?: 'mixed';
 
         return $data;
     }

@@ -25,7 +25,7 @@
     if (!c) return '<span class="cell"><span class="score score--none">—</span><span style="width:22px"></span></span>';
     var cls = 'score score--' + c.tone + (extra ? ' score--final' : '');
     return '<span class="cell">' + (c.url ? '<a class="' + cls + '" href="' + esc(c.url) + '" title="' + (c.final ? 'Открыть ответы' : 'Развёрнутые ответы ещё проверяются') + '">' + esc(c.points) + '</a>' : '<span class="' + cls + '">' + esc(c.points) + '</span>') +
-      '<button type="button" class="copyb" data-copy-text="' + esc(c.points) + '" data-copy-done="Балл скопирован" aria-label="Скопировать балл">' + ic('copy', 13) + '</button></span>';
+      (c.final ? '<button type="button" class="copyb" data-copy-text="' + esc(c.points) + '" data-copy-done="Балл скопирован" aria-label="Скопировать балл">' + ic('copy', 13) + '</button>' : '<span style="width:22px" title="Балл предварительный"></span>') + '</span>';
   }
 
   function filters() {
@@ -57,13 +57,13 @@
         '<button type="button" class="tog" data-jtog="' + g.id + '" aria-expanded="' + open + '">' + ic('chev', 14, 2.4) + esc(g.name) + ' · ' + g.students.length + ' ' + A.plural(g.students.length, 'студент', 'студента', 'студентов') + '</button>' +
         '<button type="button" class="linkbtn" data-jtog="' + g.id + '">' + (open ? 'Свернуть' : 'Развернуть') + '</button></div></td></tr>' +
         (open ? (g.students.length ? g.students.map(function (s) {
-          var sum = 0, any = false;
+          var sum = 0, any = false, final = true;
           var cells = ts.map(function (t) {
             var c = s.cells[t.id];
-            if (c) { sum += n(c.points); any = true; }
+            if (c) { sum += n(c.points); any = true; final = final && c.final; }
             return '<td>' + (gtests.indexOf(t) < 0 && !c ? '<span class="xsmall muted">не назначен</span>' : cell(c)) + '</td>';
           }).join('');
-          var total = ts.length > 1 ? '<td>' + (any ? cell({ points: fmt(sum), tone: tone(maxTotal ? sum / maxTotal * 100 : 0), final: true }, true) : cell(null)) + '</td>' : '';
+          var total = ts.length > 1 ? '<td>' + (any ? cell({ points: fmt(sum), tone: tone(maxTotal ? sum / maxTotal * 100 : 0), final: final }, final) : cell(null)) + '</td>' : '';
           return '<tr><td><span class="jname' + (s.pending ? ' is-pending' : '') + '" title="' + (s.pending ? 'Ещё не активировал приглашение' : '') + '"><span class="ava">' + esc(s.initials) + '</span>' + esc(s.name) + '</span></td>' + cells + total + '</tr>';
         }).join('') : '<tr><td colspan="' + (ts.length + 2) + '" class="muted small" style="padding:14px 16px">В группе пока нет студентов. <a href="/teacher/journal/groups">Добавить</a></td></tr>') : '');
     }).join('');
@@ -141,9 +141,15 @@
     var gs = G.filter(function (g) { return pick.groups.indexOf(g.id) >= 0; });
     var ts = TS.filter(function (t) { return pick.tests.indexOf(t.id) >= 0; });
     var cur = gs[0].id;
+    var pending = gs.some(function (g) {
+      return g.students.some(function (st) {
+        return ts.some(function (t) { var c = st.cells[t.id]; return c && !c.final; });
+      });
+    });
+    var disabled = pending ? ' disabled' : '';
     var s = A.sheet({
       size: 'xl', title: null, body: '<div id="m2"></div>',
-      foot: '<span class="grow">Вставьте баллы в ведомость Модеуса столбцом или загрузите файл. «Готово» отметит тесты как перенесённые.</span><button type="button" class="btn btn--dark btn--lg" id="m2-done">Готово</button>',
+      foot: '<span class="grow">' + (pending ? 'По выбранным группам и тестам ещё есть предварительные баллы. Дождитесь завершения проверки.' : 'Вставьте баллы в ведомость Модеуса столбцом или загрузите файл. «Готово» отметит тесты как перенесённые.') + '</span><button type="button" class="btn btn--dark btn--lg" id="m2-done"' + disabled + '>Готово</button>',
       init: function (sh) {
         sh.el.addEventListener('click', function (e) {
           var b;
@@ -155,7 +161,11 @@
             var q = 'format=' + b.getAttribute('data-file') + pick.groups.map(function (g) { return '&groups[]=' + g; }).join('') + pick.tests.map(function (t) { return '&tests[]=' + encodeURIComponent(t); }).join('');
             location.href = '/api/journal/export?' + q;
           } else if (e.target.closest('#m2-done')) {
-            A.api('POST', 'journal/transferred', { groups: pick.groups, tests: pick.tests }).then(function () { sh.close(); A.toast('Отмечено: баллы перенесены в Модеус'); });
+            A.api('POST', 'journal/transferred', { groups: pick.groups, tests: pick.tests }).then(function (r) {
+              ts.forEach(function (t) { if (r.transferred[t.id]) t.transferred = r.transferred[t.id]; });
+              sh.close();
+              A.toast('Отмечено: баллы перенесены в Модеус');
+            });
           }
         });
       }
@@ -172,14 +182,14 @@
       var g = group();
       s.$('#m2').innerHTML = '<div class="row" style="padding:18px 22px 14px;border-bottom:1px solid var(--divider);flex-wrap:wrap">' +
           '<button type="button" class="iconbtn" id="m2-back" aria-label="Назад">' + ic('back', 16) + '</button><h2 class="h2 grow" style="font-size:20px">Баллы для Модеус</h2>' +
-          '<button type="button" class="btn btn--primary" id="m2-all">' + ic('copy', 16) + 'Скопировать всё</button>' +
-          '<button type="button" class="btn" data-file="xlsx">' + ic('download', 16) + 'Excel</button><button type="button" class="btn" data-file="csv">' + ic('download', 16) + 'CSV</button></div>' +
+          '<button type="button" class="btn btn--primary" id="m2-all"' + disabled + '>' + ic('copy', 16) + 'Скопировать всё</button>' +
+          '<button type="button" class="btn" data-file="xlsx"' + disabled + '>' + ic('download', 16) + 'Excel</button><button type="button" class="btn" data-file="csv"' + disabled + '>' + ic('download', 16) + 'CSV</button></div>' +
         '<div class="row" style="padding:12px 22px;gap:6px;flex-wrap:wrap">' + gs.map(function (x) {
           return '<button type="button" class="pill' + (x.id === cur ? ' is-on' : '') + '" data-mtab="' + x.id + '" style="padding:8px 12px">' + esc(x.name) + ' · ' + x.students.length + '</button>';
         }).join('') + '</div>' +
         '<div style="overflow:auto;max-height:56vh"><table class="jtable"><thead><tr><th style="vertical-align:bottom">ФИО</th>' + ts.map(function (t) {
           return '<th>' + esc(t.title) + ' · ' + esc(t.max) + ' б.' + (t.transferred && t.transferred[String(cur)] ? '<small style="color:var(--green-text)">перенесено ' + esc(t.transferred[String(cur)]) + '</small>' : '') +
-            '<div style="margin-top:6px"><button type="button" class="btn btn--xs btn--soft" style="min-height:26px;font-size:11px" data-col="' + esc(t.id) + '">' + ic('copy', 12) + 'Столбец</button></div></th>';
+            '<div style="margin-top:6px"><button type="button" class="btn btn--xs btn--soft" style="min-height:26px;font-size:11px" data-col="' + esc(t.id) + '"' + disabled + '>' + ic('copy', 12) + 'Столбец</button></div></th>';
         }).join('') + '</tr></thead><tbody>' +
         g.students.map(function (st) { return '<tr><td style="font-weight:600">' + esc(st.name) + '</td>' + ts.map(function (t) { return '<td>' + cell(st.cells[t.id]) + '</td>'; }).join('') + '</tr>'; }).join('') +
         (g.students.length ? '' : '<tr><td colspan="9" class="muted small">В группе нет студентов</td></tr>') + '</tbody></table></div>';

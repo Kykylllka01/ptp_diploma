@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 
 class Attempt extends Model
 {
@@ -42,6 +43,18 @@ class Attempt extends Model
     public function answers(): HasMany
     {
         return $this->hasMany(Answer::class);
+    }
+
+    public function cachedMentorSummary(): ?array
+    {
+        $summary = $this->summary;
+        if (! isset($summary['driver']) || $summary['driver'] !== config('agents.driver')) {
+            return null;
+        }
+
+        unset($summary['driver']);
+
+        return $summary;
     }
 
     /** Журнал прокторинга: уходы со страницы теста и повторные открытия. */
@@ -96,6 +109,18 @@ class Attempt extends Model
     public function exactPercent(): float
     {
         return $this->max_score > 0 ? (float) $this->score / (float) $this->max_score * 100 : (float) $this->percent;
+    }
+
+    public function mistakePracticeQuestions(User $student, array $protectedIds): Collection
+    {
+        if ($this->status !== 'confirmed' || $this->test->reviewMode() !== 'full' || ! $this->test->reviewOpenFor($student)) {
+            return collect();
+        }
+
+        $wrong = $this->answers->filter(fn (Answer $answer) => $answer->score < $answer->max_score)
+            ->pluck('question_id')->diff($protectedIds);
+
+        return $this->questionList()->where('type', '!=', 'open')->whereIn('id', $wrong)->values();
     }
 
     public function isSubmitted(): bool

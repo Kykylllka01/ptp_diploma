@@ -74,6 +74,15 @@ class Test extends Model
         return $this->groups->pluck('name')->sort()->implode(', ') ?: ($this->status === 'draft' ? 'Группы не выбраны' : 'Группы удалены');
     }
 
+    /** Загружает счётчики попыток студента для проверки доступа к разбору сразу по списку тестов. */
+    public function scopeWithReviewAttemptsFor(Builder $query, User $student): Builder
+    {
+        return $query->withCount(['attempts as review_attempt_count' => fn (Builder $attempts) => $attempts->where('user_id', $student->id)])
+            ->withExists(['attempts as review_in_progress' => fn (Builder $attempts) => $attempts
+                ->where('user_id', $student->id)->where('status', 'in_progress')])
+            ->selectRaw('? as review_student_id', [$student->id]);
+    }
+
     /**
      * Можно ли студенту видеть правильные ответы этого теста: в тренировке всегда, в контрольном —
      * когда попытки кончились или приём закрыт, и у студента нет незаконченной попытки
@@ -85,7 +94,8 @@ class Test extends Model
             return true;
         }
         $mine = $this->attempts()->where('user_id', $student->id);
-        if ((clone $mine)->where('status', 'in_progress')->exists()) {
+        $hasCounts = (int) $this->getAttribute('review_student_id') === (int) $student->id;
+        if ($hasCounts ? $this->getAttribute('review_in_progress') : (clone $mine)->where('status', 'in_progress')->exists()) {
             return false;
         }
         // Срок — с той же минутой запаса, что и приём ответов (Attempt::isOverdue)
@@ -93,7 +103,9 @@ class Test extends Model
             return true;
         }
 
-        return $mine->count() >= max(1, (int) $this->attempts_allowed);
+        $count = $hasCounts ? $this->getAttribute('review_attempt_count') : $mine->count();
+
+        return $count >= max(1, (int) $this->attempts_allowed);
     }
 
     /**
@@ -116,6 +128,7 @@ class Test extends Model
     {
         return self::whereIn('status', ['draft', 'running'])
             ->when($except, fn ($q) => $q->whereKeyNot($except->id))
+            ->withReviewAttemptsFor($student)
             ->with('questions:id')->get()
             ->filter(fn (self $t) => $t->keepsAnswersFrom($student))
             ->flatMap(fn (self $t) => $t->questions->pluck('id'))

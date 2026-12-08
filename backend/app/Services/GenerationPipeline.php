@@ -261,7 +261,11 @@ class GenerationPipeline
                     && $verdict['verdict'] === 'dispute'
                     && (($verdict['flag']['level'] ?? '') === 'red' || ! empty($verdict['formal'])); $round++) {
                     $run->log('critic', mb_substr($draft['text'], 0, 60).'… → на доработку: '.mb_strtolower($verdict['flag']['text'] ?? 'замечания'));
+                    $difficulty = $draft['difficulty'];
                     $draft = $this->writer->rewrite($draft, $verdict['checks']);
+                    if (is_array($run->params['difficulty'] ?? null)) {
+                        $draft['difficulty'] = $difficulty;
+                    }
                     $verdict = $this->critic->review($draft);
                 }
                 $this->succeeded();
@@ -328,7 +332,9 @@ class GenerationPipeline
                 continue;
             }
             $q->tags = $info['tags'];
-            $q->difficulty = $info['difficulty'];
+            if (! is_array($run->params['difficulty'] ?? null)) {
+                $q->difficulty = $info['difficulty'];
+            }
             if (! empty($info['similar'])) {
                 $s['similar']++;
                 $q->flag_text = 'Похож на '.$info['similar']['code'];

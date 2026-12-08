@@ -21,7 +21,7 @@
   function coverBox() {
     var c = T.cover;
     return '<div class="cover-ed"><div class="cover-ed__img" style="' + (c.image ? "background-image:url('" + esc(c.image) + "')" : '') + '">' + (c.image ? '<button type="button" class="iconbtn" data-cover-rm aria-label="Убрать обложку">' + ic('close', 14) + '</button>' : ic('image', 26)) + '</div>' +
-      '<div class="qed" style="gap:8px"><button type="button" class="btn btn--ai" data-cover-gen>' + ic('sparkle', 16) + 'Сгенерировать с ИИ</button>' +
+      '<div class="qed" style="gap:8px"><button type="button" class="btn btn--ai" data-cover-gen>' + ic('sparkle', 16) + 'Создать узор</button>' +
       '<label class="btn" style="cursor:pointer">' + ic('upload', 16) + 'Загрузить<input type="file" id="cover-file" accept="image/png,image/jpeg,image/webp" hidden></label></div></div>';
   }
 

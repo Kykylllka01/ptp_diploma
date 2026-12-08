@@ -21,6 +21,7 @@ class RegisterController extends Controller
     {
         return view('auth.register', [
             'title' => 'Регистрация',
+            'ssoUrl' => config('ui.sso_url'),
             'code' => $this->normalize((string) $request->query('code', '')),
         ]);
     }

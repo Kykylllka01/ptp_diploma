@@ -57,10 +57,9 @@ class UiController extends Controller
             'tests' => 'required|array|min:1',
             'tests.*' => 'string|max:20',
         ]);
-        $journal = $this->ui->journal();
-        $tests = collect($journal['tests'])->whereIn('id', $data['tests'])->values();
+        [$tests, $groups] = $this->journalSelection($data);
         $sheets = [];
-        foreach (collect($journal['groups'])->whereIn('id', $data['groups']) as $g) {
+        foreach ($groups as $g) {
             $rows = [array_merge(['ФИО'], $tests->map(fn ($t) => $t['title'].' ('.$t['max'].' б.)')->all())];
             foreach ($g['students'] as $s) {
                 $rows[] = array_merge([$s['name']], $tests->map(fn ($t) => isset($s['cells'][$t['id']]) ? (float) str_replace(',', '.', $s['cells'][$t['id']]['points']) : '')->all());
@@ -91,19 +90,44 @@ class UiController extends Controller
     public function transferred(Request $request)
     {
         $data = $request->validate(['groups' => 'required|array|min:1', 'groups.*' => 'integer', 'tests' => 'required|array|min:1', 'tests.*' => 'string|max:20']);
-        $teacher = CurrentUser::teacher();
-        foreach (Test::whereIn('code', $data['tests'])->where('user_id', $teacher->id)->get() as $t) {
-            DB::transaction(function () use ($t, $data) {
-                $locked = Test::lockForUpdate()->findOrFail($t->id);
-                $settings = $locked->settings ?? [];
-                foreach ($data['groups'] as $g) {
-                    $settings['transferred'][(string) $g] = now()->format('d.m.Y');
+        $transferred = DB::transaction(function () use ($data) {
+            $locked = Test::whereIn('code', $data['tests'])->where('user_id', CurrentUser::teacher()->id)
+                ->orderBy('id')->lockForUpdate()->get()->keyBy('code');
+            [$tests, $groups] = $this->journalSelection($data);
+            $transferred = [];
+            $date = now()->format('d.m.Y');
+            foreach ($tests as $row) {
+                $test = $locked->get($row['id']);
+                $settings = $test->settings ?? [];
+                foreach ($groups as $group) {
+                    $settings['transferred'][(string) $group['id']] = $date;
                 }
-                $locked->update(['settings' => $settings]);
-            });
+                $test->update(['settings' => $settings]);
+                $transferred[$test->code] = $settings['transferred'];
+            }
+
+            return $transferred;
+        });
+
+        return ['ok' => true, 'transferred' => $transferred];
+    }
+
+    private function journalSelection(array $data): array
+    {
+        $journal = $this->ui->journal();
+        $tests = collect($journal['tests'])->whereIn('id', $data['tests'])->values();
+        $groups = collect($journal['groups'])->whereIn('id', $data['groups'])->values();
+        abort_if($tests->isEmpty() || $groups->isEmpty(), 422, 'Выберите группы и тесты из журнала');
+        $testsById = $tests->keyBy('id');
+        foreach ($groups as $group) {
+            foreach ($group['students'] as $student) {
+                foreach ($student['cells'] as $testId => $cell) {
+                    abort_if($testsById->has($testId) && $cell && ! $cell['final'], 409, 'Дождитесь итоговых баллов по выбранным группам и тестам');
+                }
+            }
         }
 
-        return ['ok' => true];
+        return [$tests, $groups];
     }
 
     // ───────────── группы ─────────────
@@ -221,10 +245,16 @@ class UiController extends Controller
     public function questionInsight(Request $request, Question $question, MentorAgent $mentor)
     {
         $this->ownCourse($question);
-        $answers = Answer::with('attempt')->where('question_id', $question->id)
-            ->whereHas('attempt', fn ($a) => $a->whereIn('status', ['submitted', 'confirmed']))->latest('id')->get()
-            ->unique(fn ($a) => $a->attempt->user_id);
-        if (($question->insight['answers'] ?? -1) === $answers->count() && ! empty($question->insight['note'])) {
+        $test = $request->filled('test') ? Test::where('code', $request->query('test'))->firstOrFail() : null;
+        if ($test) {
+            $this->ownCourse($test);
+            abort_unless($test->questions()->whereKey($question->id)->exists(), 404);
+        }
+        $answers = $this->ui->questionAnswers($question, $test);
+        $fingerprint = $this->ui->insightFingerprint($question, $answers);
+        if (($question->insight['test_id'] ?? null) === $test?->id
+            && ($question->insight['fingerprint'] ?? null) === $fingerprint
+            && ! empty($question->insight['note'])) {
             return ['insight' => $question->insight['note']];
         }
         try {
@@ -237,7 +267,9 @@ class UiController extends Controller
 
             return response()->json(['message' => 'Аналитик сейчас недоступен — попробуйте позже'], 503);
         }
-        $question->forceFill(['insight' => ['note' => $note, 'answers' => $answers->count(), 'at' => now()->toIso8601String()]])->save();
+        $question->forceFill(['insight' => [
+            'note' => $note, 'test_id' => $test?->id, 'fingerprint' => $fingerprint,
+        ]])->save();
 
         return ['insight' => $note];
     }
@@ -253,8 +285,8 @@ class UiController extends Controller
         if ($attempt->status !== 'confirmed') {
             return response()->json(['message' => 'Ответы ещё проверяются'], 409);
         }
-        if ($attempt->summary) {
-            return ['summary' => $attempt->summary];
+        if ($summary = $attempt->cachedMentorSummary()) {
+            return ['summary' => $summary];
         }
         $attempt->load('answers.question');
         $items = $attempt->answers->map(fn (Answer $a) => [
@@ -270,8 +302,10 @@ class UiController extends Controller
         } catch (Throwable $e) {
             report($e);
             $summary = app(\App\Agents\Fake\FakeMentorAgent::class)->summarize($test->title, $items);
+
+            return ['summary' => $summary];
         }
-        $attempt->forceFill(['summary' => $summary])->save();
+        $attempt->forceFill(['summary' => ['driver' => config('agents.driver'), ...$summary]])->save();
 
         return ['summary' => $summary];
     }

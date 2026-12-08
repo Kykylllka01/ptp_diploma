@@ -13,6 +13,8 @@ class FakeWriterAgent implements WriterAgent
 {
     private const POINTS = ['single' => 1, 'tf' => 1, 'multiple' => 2, 'match' => 2, 'sql' => 2, 'open' => 5];
 
+    private const DEFAULT_DIFFICULTIES = ['easy', 'medium', 'medium', 'hard'];
+
     /** Сколько вопросов в порции — как у настоящего Составителя. */
     private const PER_CALL = 6;
 
@@ -20,7 +22,11 @@ class FakeWriterAgent implements WriterAgent
     {
         $types = $params['types'] ?: ['single'];
         $topics = $analysis['topics'] ?: ['Общие вопросы'];
-        $diffs = ($params['difficulty'] ?? 'mixed') === 'mixed' ? ['easy', 'medium', 'medium', 'hard'] : [$params['difficulty']];
+        $difficulty = $params['difficulty'] ?? 'mixed';
+        $diffs = is_array($difficulty) ? $difficulty : [$difficulty];
+        if (! $diffs || $difficulty === 'mixed') {
+            $diffs = self::DEFAULT_DIFFICULTIES;
+        }
 
         $slots = [];
         for ($i = 0; $i < $count; $i++) {

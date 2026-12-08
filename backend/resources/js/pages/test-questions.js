@@ -91,7 +91,7 @@
   function openCard(id, tab) {
     var q = Q.filter(function (x) { return x.id === id; })[0];
     if (!q) return;
-    var ed, dirty = false;
+    var ed, dirty = false, activeTab;
     var s = A.sheet({
       size: 'xl', title: null,
       body: '<div style="display:grid;grid-template-columns:200px minmax(0,1fr);min-height:520px;margin:-4px -22px -18px">' +
@@ -106,7 +106,7 @@
           '<span class="chip" style="background:' + A.TYPES[q.type].bg + ';color:' + A.TYPES[q.type].ink + ';height:30px;padding:0 12px">' + esc(A.TYPES[q.type].full) + '</span>' +
           (q.status === 'pending' ? '<span class="chip ' + (q.badge === 'critic' ? 'chip--amber' : 'chip--blue') + '">' + (q.badge === 'critic' ? 'Правка от Критика' : 'Новый') + '</span>' : '') +
           '<span class="grow"></span><button type="button" class="iconbtn" data-x aria-label="Закрыть">' + ic('close') + '</button></div>' +
-          '<div id="card-body" class="grow" style="overflow-y:auto;max-height:calc(100vh - 230px);padding-right:4px"></div>' +
+          '<div class="grow" style="overflow-y:auto;max-height:calc(100vh - 230px);padding-right:4px"><div id="card-editor" hidden></div><div id="card-stats" hidden></div></div>' +
           '<div class="row" id="card-foot" style="justify-content:flex-end;margin-top:14px"></div></div></div>',
       init: function (sh) {
         sh.el.addEventListener('click', function (e) {
@@ -127,19 +127,22 @@
     });
     s.el.querySelector('.mx__body').style.padding = '4px 22px 18px';
     function show(which) {
+      if (which === activeTab) return;
+      activeTab = which;
       s.$$('[data-tab]').forEach(function (b) { b.classList.toggle('is-on', b.getAttribute('data-tab') === which); });
-      var body = s.$('#card-body'), foot = s.$('#card-foot');
+      var editorBody = s.$('#card-editor'), statsBody = s.$('#card-stats'), foot = s.$('#card-foot');
+      editorBody.hidden = which !== 'edit';
+      statsBody.hidden = which !== 'stats';
       if (which === 'edit') {
-        ed = A.qeditor(body, q, { onChange: function () { dirty = true; } });
+        if (!ed) ed = A.qeditor(editorBody, q, { onChange: function () { dirty = true; } });
         foot.innerHTML = (q.status === 'pending' ? '<button type="button" class="btn" id="card-approve">' + ic('check', 16, 2.4) + 'Одобрить как есть</button>' : '') +
           '<button type="button" class="btn btn--primary btn--lg" id="card-save">Сохранить</button>';
       } else {
         if (dirty && ed && !ed.error()) save(false);
-        ed = null;
         foot.innerHTML = '';
-        body.innerHTML = '<div class="row" style="justify-content:center;padding:40px"><span class="spin spin--dark"></span></div>';
-        A.api('GET', 'questions/' + encodeURIComponent(q.id) + '/stats?test=' + encodeURIComponent(T.id), null, true).then(function (st) { body.innerHTML = statsHtml(st); })
-          .catch(function () { body.innerHTML = '<p class="muted">Не удалось загрузить аналитику.</p>'; });
+        statsBody.innerHTML = '<div class="row" style="justify-content:center;padding:40px"><span class="spin spin--dark"></span></div>';
+        A.api('GET', 'questions/' + encodeURIComponent(q.id) + '/stats?test=' + encodeURIComponent(T.id), null, true).then(function (st) { statsBody.innerHTML = statsHtml(st); })
+          .catch(function () { statsBody.innerHTML = '<p class="muted">Не удалось загрузить аналитику.</p>'; });
       }
     }
     function save(close) {
@@ -156,7 +159,7 @@
     }
     function insight(btn) {
       btn.disabled = true; btn.innerHTML = '<span class="spin spin--dark"></span> Аналитик читает ответы…';
-      A.api('POST', 'questions/' + encodeURIComponent(q.id) + '/insight', {}).then(function (r) {
+      A.api('POST', 'questions/' + encodeURIComponent(q.id) + '/insight?test=' + encodeURIComponent(T.id), {}).then(function (r) {
         s.$('#ins-box').innerHTML = esc(r.insight);
       }).catch(function () { btn.disabled = false; btn.textContent = 'Попробовать ещё'; });
     }

@@ -7,6 +7,7 @@ use App\Agents\Contracts\CriticAgent;
 use App\Agents\Llm\AgentLlm;
 use App\Agents\Llm\HttpLlmClient;
 use App\Agents\Llm\LlmGraderAgent;
+use App\Agents\Llm\LlmWriterAgent;
 use App\Agents\Support\Text;
 use App\Jobs\RunGenerationPipeline;
 use App\Models\GenerationRun;
@@ -54,6 +55,25 @@ class AgentsReliabilityTest extends TestCase
     }
 
     // ------------------------------------------------- Конвейер
+
+    public function test_generation_uses_only_selected_difficulty_levels(): void
+    {
+        $material = $this->material();
+        $params = ['types' => ['single'], 'difficulty' => ['easy', 'medium']];
+        $response = $this->postJson('/api/tests/ai', $params + [
+            'title' => 'Тест с двумя уровнями',
+            'material_ids' => [$material['id']],
+            'count' => 6,
+        ])->assertOk()->json();
+        $levels = Question::where('generation_run_id', $response['run']['id'])->distinct()->orderBy('difficulty')->pluck('difficulty')->all();
+        $this->assertSame(['easy', 'medium'], $levels);
+
+        $plan = app(LlmWriterAgent::class)->plan(['chunks' => [['concepts' => ['Ключ']]]], $params, 6);
+        $this->assertSame(
+            ['easy', 'medium', 'easy', 'medium', 'easy', 'medium'],
+            array_column($plan[0]['slots'], 'difficulty'),
+        );
+    }
 
     public function test_critic_outage_keeps_paid_questions_for_teacher_instead_of_rejecting(): void
     {

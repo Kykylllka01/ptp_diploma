@@ -43,12 +43,18 @@ class LlmWriterAgent implements WriterAgent
         }
 
         $types = $params['types'] ?: ['single'];
-        $mix = self::DIFFICULTY_MIX[$params['difficulty'] ?? 'mixed'] ?? self::DIFFICULTY_MIX['mixed'];
+        $difficulty = $params['difficulty'] ?? 'mixed';
+        $selected = is_array($difficulty) ? $difficulty : [];
+        $legacyLevel = is_string($difficulty) ? $difficulty : 'mixed';
+        $mix = $selected ?: (self::DIFFICULTY_MIX[$legacyLevel] ?? self::DIFFICULTY_MIX['mixed']);
         $slots = [];
         for ($i = 0; $i < $count; $i++) {
             $type = $types[$i % count($types)];
-            $difficulty = $this->fit($type, $mix[$i % count($mix)]);
-            $slots[$i % count($chunks)][] = ['type' => $type, 'difficulty' => $difficulty, 'bloom' => $this->bloom($difficulty, $params['bloom'] ?? null)];
+            $level = $mix[$i % count($mix)];
+            if (! $selected) {
+                $level = $this->fit($type, $level);
+            }
+            $slots[$i % count($chunks)][] = ['type' => $type, 'difficulty' => $level, 'bloom' => $this->bloom($level, $params['bloom'] ?? null)];
         }
 
         $portions = [];
@@ -91,6 +97,9 @@ class LlmWriterAgent implements WriterAgent
                 continue;
             }
             $slot = $batch[$k] ?? $batch[0];
+            if (is_array($params['difficulty'] ?? null)) {
+                $q['difficulty'] = $slot['difficulty'];
+            }
             if ($draft = QuestionDraft::fromModel($q, $ctx + ['difficulty' => $slot['difficulty'], 'bloom' => $slot['bloom'][0]])) {
                 $drafts[] = $draft;
             }

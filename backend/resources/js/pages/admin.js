@@ -82,13 +82,13 @@
           : { label: 'Закрыть доступ', attrs: 'data-access="' + t.id + '" data-to="1"', danger: true }
       ];
       return '<tr><td><div class="strong">' + esc(t.name) + '</div><div class="muted xsmall">' + esc(t.email) + '</div></td>' +
-        '<td class="small" data-label="Как появился">' + esc(t.invite ? 'по ссылке «' + t.invite + '»' : 'зарегистрировался сам') + '<div class="muted xsmall">' + esc(t.since || '') + '</div></td>' +
+        '<td class="small" data-label="Как появился">' + esc(t.invite ? 'по ссылке «' + t.invite + '»' : 'без приглашения') + '<div class="muted xsmall">' + esc(t.since || '') + '</div></td>' +
         '<td class="num-col" data-label="Материалов">' + t.materials + '</td>' +
         '<td class="num-col" data-label="Вопросов">' + t.questions + '</td>' +
         '<td class="num-col" data-label="Тестов">' + t.tests + '</td>' +
         '<td data-label="Доступ">' + (t.disabled ? A.chip('Закрыт', 'red') : A.chip('Открыт', 'green')) + '</td>' +
         '<td class="td-actions">' + A.menu('Действия с аккаунтом ' + t.name, items, 'teacher-' + t.id) + '</td></tr>';
-    }).join('') || '<tr><td colspan="7" class="empty">' + (teachers.length ? 'Никого не нашлось' : 'Преподавателей пока нет — отправьте кому-нибудь ссылку-приглашение.') + '</td></tr>';
+    }).join('') || '<tr><td colspan="7" class="empty">' + (teachers.length ? 'Никого не нашлось' : 'Преподавателей пока нет.') + '</td></tr>';
   }
 
   function render() { renderStats(); renderLlm(); renderTeachers(); }

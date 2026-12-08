@@ -6,6 +6,7 @@
 
   function summaryHtml() {
     if (!a.open || a.training) return '';
+    if (!a.final && !a.autoGrade) return '<div class="summary mt"><b>Развёрнутые ответы ждут проверки преподавателя</b><p class="small muted" style="margin:8px 0 0">Итоговые баллы появятся после проверки.</p></div>';
     if (!a.final) return '<div class="summary mt"><div class="row"><span class="summary__icon"><span class="spin" style="width:14px;height:14px;border-width:2px"></span></span><b>ИИ проверяет развёрнутые ответы</b></div><p class="small muted" style="margin:8px 0 0">Обычно это 1–2 минуты. Страница обновится сама.</p></div>';
     if (summaryState === 'idle' || summaryState === 'loading') return '<div class="summary mt"><div class="row"><span class="summary__icon">' + ic('sparkle', 14) + '</span><b>Сводка</b></div><p class="small muted" style="margin:8px 0 0"><span class="spin spin--dark" style="display:inline-block;width:12px;height:12px;border-width:2px;vertical-align:-2px"></span> Готовим рекомендации по вашим ответам…</p></div>';
     if (summaryState === 'error') return '';

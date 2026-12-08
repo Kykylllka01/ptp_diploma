@@ -361,13 +361,28 @@ class UiData
         ];
     }
 
-    /** Аналитика одного вопроса для вкладки карточки. */
-    public function questionStats(Question $q, ?Test $test = null): array
+    /** Последний сданный ответ каждого студента в выбранном тесте. */
+    public function questionAnswers(Question $q, ?Test $test = null): Collection
     {
-        $answers = Answer::with('attempt.user')->where('question_id', $q->id)
+        return Answer::with('attempt.user')->where('question_id', $q->id)
             ->whereHas('attempt', fn ($a) => $a->whereIn('status', ['submitted', 'confirmed'])
                 ->when($test, fn ($w) => $w->where('test_id', $test->id)))
             ->latest('id')->get()->unique(fn ($a) => $a->attempt->user_id);
+    }
+
+    public function insightFingerprint(Question $q, Collection $answers): string
+    {
+        return hash('sha256', serialize([
+            config('agents.driver'), $q->text, $q->options, $q->criteria,
+            $answers->map(fn (Answer $a) => [$a->id, $a->value, $a->score, $a->max_score])->values()->all(),
+        ]));
+    }
+
+    /** Аналитика одного вопроса для вкладки карточки. */
+    public function questionStats(Question $q, ?Test $test = null): array
+    {
+        $answers = $this->questionAnswers($q, $test);
+        $insight = ($q->insight['test_id'] ?? null) === $test?->id ? $q->insight : null;
         $n = $answers->count();
         $full = $answers->filter(fn ($a) => (float) $a->score >= (float) $a->max_score && $a->max_score > 0)->count();
 
@@ -392,8 +407,8 @@ class UiData
             'full' => $n ? (int) round($full / $n * 100) : null,
             'criteria' => $criteria,
             'choices' => $choices,
-            'insight' => $q->insight['note'] ?? null,
-            'insightFresh' => ($q->insight['answers'] ?? -1) === $n,
+            'insight' => $insight['note'] ?? null,
+            'insightFresh' => ($insight['fingerprint'] ?? null) === $this->insightFingerprint($q, $answers),
             'answers' => in_array($q->type, ['open', 'sql'], true)
                 ? $answers->take(30)->map(fn ($a) => [
                     'name' => $a->attempt->user->name,
@@ -419,9 +434,8 @@ class UiData
             ->whereNotIn('status', ['draft', 'training'])->where('graded', true)->with('groups', 'questions')->orderBy('id')->get();
         $studentIds = $groups->flatMap(fn ($g) => $g->students->pluck('id'));
         $attempts = Attempt::whereIn('test_id', $tests->pluck('id'))->whereIn('user_id', $studentIds)
-            ->whereIn('status', ['submitted', 'confirmed'])->get()
-            ->groupBy(fn ($a) => $a->test_id.':'.$a->user_id)
-            ->map(fn ($own) => $own->sortByDesc(fn ($a) => [(float) $a->percent, $a->id])->first());
+            ->whereIn('status', ['grading', 'submitted', 'confirmed'])->get()
+            ->groupBy(fn ($a) => $a->test_id.':'.$a->user_id);
 
         $testRows = $tests->map(fn (Test $t) => [
             'id' => $t->code,
@@ -439,11 +453,12 @@ class UiData
                 'students' => $g->students->map(function (User $u) use ($tests, $attempts) {
                     $cells = [];
                     foreach ($tests as $t) {
-                        $a = $attempts->get($t->id.':'.$u->id);
+                        $own = $attempts->get($t->id.':'.$u->id);
+                        $a = $own?->sortByDesc(fn ($a) => [(float) $a->percent, $a->id])->first();
                         $cells[$t->code] = $a ? [
                             'points' => $this->num($t->pointsFor($a)),
                             'tone' => $this->tone($a->exactPercent()),
-                            'final' => $a->status === 'confirmed',
+                            'final' => ! $own->contains(fn (Attempt $attempt) => $attempt->status !== 'confirmed'),
                             'url' => route('teacher.attempt', $a),
                         ] : null;
                     }
@@ -609,7 +624,8 @@ class UiData
     public function studentResults(): array
     {
         $student = CurrentUser::student();
-        $attempts = Attempt::with('test.questions')->where('user_id', $student->id)->whereIn('status', ['submitted', 'confirmed', 'grading'])
+        $attempts = Attempt::with(['test' => fn ($q) => $q->withReviewAttemptsFor($student)->with('questions')])
+            ->where('user_id', $student->id)->whereIn('status', ['submitted', 'confirmed', 'grading'])
             ->orderByDesc('submitted_at')->get();
         $graded = $attempts->filter(fn ($a) => $a->test->status !== 'training');
         // Лучшая попытка по каждому тесту — в журнал идёт она
@@ -634,8 +650,20 @@ class UiData
             ->map(fn ($t, $name) => ['name' => $name, 'percent' => (int) round($t['score'] / $t['max'] * 100),
                 'meta' => $t['wrong'].' '.$this->plural($t['wrong'], 'ошибка', 'ошибки', 'ошибок')])
             ->sortBy('percent')->take(3)->values();
-        // Тренировка по ошибкам: последняя попытка, по которой уже открыт разбор
-        $practice = $graded->first(fn ($a) => $a->test->reviewOpenFor($student) && $a->answers()->whereColumn('score', '<', 'max_score')->exists());
+        $practice = null;
+        $practiceCount = 0;
+        $candidates = $graded->filter(fn (Attempt $a) => $a->status === 'confirmed' && $a->test->reviewMode() === 'full');
+        if ($candidates->isNotEmpty()) {
+            $candidates->loadMissing('answers');
+            $protected = Test::secretQuestionIdsFor($student);
+            foreach ($candidates as $candidate) {
+                $practiceCount = $candidate->mistakePracticeQuestions($student, $protected)->count();
+                if ($practiceCount) {
+                    $practice = $candidate;
+                    break;
+                }
+            }
+        }
 
         return [
             'me' => $this->me($student),
@@ -664,8 +692,7 @@ class UiData
             })->values()->all(),
             'weak' => $weak->all(),
             'practiceUrl' => $practice ? route('student.test', ['mode' => 'training', 'attempt' => $practice->id]) : null,
-            'practiceCount' => $practice ? $practice->answers()->whereColumn('score', '<', 'max_score')
-                ->whereHas('question', fn ($q) => $q->where('type', '!=', 'open'))->count() : 0,
+            'practiceCount' => $practiceCount,
         ];
     }
 
@@ -728,13 +755,14 @@ class UiData
                 'minutes' => $attempt->minutesSpent(),
                 'limit' => (int) $test->minutes,
                 'final' => $attempt->status === 'confirmed',
+                'autoGrade' => $test->autoGrade(),
                 'training' => $test->status === 'training',
                 'open' => $open,
                 'note' => $open ? null : ($test->reviewMode() === 'none'
                     ? 'Преподаватель не открыл разбор этого теста.'
                     : 'Разбор откроется, когда закончатся попытки или тест закроется.'),
                 'summaryUrl' => $open && ! $forTeacher ? route('api.attempt.summary', $attempt) : null,
-                'summary' => $attempt->summary,
+                'summary' => $attempt->cachedMentorSummary(),
                 'items' => $open ? $items : [],
                 'proctor' => $forTeacher ? app(FrontendData::class)->result($attempt, true)['result']['proctor'] : null,
             ],

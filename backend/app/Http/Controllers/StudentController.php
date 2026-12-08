@@ -55,13 +55,10 @@ class StudentController extends Controller
         // Тренировка по ошибкам: вопросы, на которые в сданной попытке дан неверный ответ
         if ($training && $request->filled('attempt')) {
             $source = Attempt::where('user_id', $student->id)->where('status', '!=', 'in_progress')->findOrFail($request->query('attempt'));
-            abort_unless($source->test->reviewOpenFor($student), 403, 'Тренировка по ошибкам откроется, когда закончатся попытки или тест закроется');
-            $wrong = $source->answers()->with('question')->get()
-                ->filter(fn ($a) => $a->question->type !== 'open' && (float) $a->score < (float) $a->max_score)
-                ->pluck('question_id')
-                ->diff(Test::secretQuestionIdsFor($student, $source->test));
+            $questions = $source->mistakePracticeQuestions($student, Test::secretQuestionIdsFor($student));
+            abort_if($questions->isEmpty(), 403, 'Для этой попытки нет доступных вопросов для тренировки');
             $test = $source->test;
-            $test->setRelation('questions', $test->questions()->whereIn('questions.id', $wrong)->get());
+            $test->setRelation('questions', $questions);
             $test->title = 'Тренировка по ошибкам · '.$test->title;
 
             return view('student.test', [
