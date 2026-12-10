@@ -3,7 +3,7 @@
 (function () {
   var A = window.App, M = A.M, esc = A.esc, ic = A.ic;
   var T = M.test, Q = M.questions;
-  var openId = Q.length ? null : null, ed = null, dirty = false, saving = Promise.resolve();
+  var openId = null, ed = null, dirty = false, saving = Promise.resolve(true), finishing = false;
   var locked = T.started;
 
   function total() { return Q.reduce(function (s, q) { return s + Number(q.points || 0); }, 0); }
@@ -80,13 +80,20 @@
         if (q) Object.assign(q, payload, { fix: payload.fixApplied ? null : q.fix });
         state('Сохранено');
         renderBar();
-      }).catch(function (err) { dirty = true; state(''); A.toast(err.message || 'Не удалось сохранить вопрос', true); });
+        return true;
+      }).catch(function (err) {
+        dirty = true;
+        state('');
+        A.toast(err.message || 'Не удалось сохранить вопрос', true);
+        return false;
+      });
     });
     return saving;
   }
 
   function open(id) {
-    save().then(function () {
+    save().then(function (saved) {
+      if (!saved) return;
       openId = openId === id ? null : id;
       render();
       var el = A.$('[data-q="' + (window.CSS ? CSS.escape(openId || '') : openId) + '"]');
@@ -95,9 +102,11 @@
   }
 
   function add(type, after, copy) {
-    return save().then(function () {
+    return save().then(function (saved) {
+      if (!saved) return;
       return A.api('POST', 'tests/' + T.id + '/bank', { type: type, after: after || (Q.length ? Q[Q.length - 1].id : null), copy: copy || null });
     }).then(function (r) {
+      if (!r) return;
       Q = r.questions; openId = r.question.id; render();
       var el = A.$('[data-q="' + r.question.id + '"]');
       if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -138,7 +147,7 @@
       inp.value = Math.max(1, (parseInt(inp.value, 10) || 1) + Number(b.getAttribute('data-bank')));
       saveBank();
     } else if (e.target.closest('#done')) done();
-    else if ((b = e.target.closest('[data-leave]'))) { e.preventDefault(); save().then(function () { location.href = b.href; }); }
+    else if ((b = e.target.closest('[data-leave]'))) { e.preventDefault(); save().then(function (saved) { if (saved) location.href = b.href; }); }
   });
   document.addEventListener('change', function (e) { if (e.target.id === 'bank') saveBank(); });
   var saveBank = A.debounce(function () {
@@ -146,11 +155,19 @@
     A.api('PATCH', 'tests/' + T.id, { bank_size: v }).then(function (r) { T.bankSize = r.test.bankSize; });
   }, 500);
 
-  function done() {
-    if (ed && ed.error()) { A.toast(ed.error(), true); return; }
-    var empty = Q.filter(function (q) { return !String(q.text || '').trim(); }).length;
-    if (empty) { A.toast('Есть вопросы без текста — заполните или удалите их', true); return; }
-    save().then(function () { location.href = T.urls.questions + '?publish=1'; });
+  async function done() {
+    if (finishing) return;
+    var error = ed && ed.error();
+    if (error) { A.toast(error, true); return; }
+    finishing = true;
+    try {
+      if (!await save() || dirty) return;
+      if (Q.some(function (q) { return !String(q.text || '').trim(); })) {
+        A.toast('Есть вопросы без текста — заполните или удалите их', true);
+        return;
+      }
+      location.href = T.urls.questions + '?publish=1';
+    } finally { finishing = false; }
   }
 
   window.addEventListener('beforeunload', function (e) { if (dirty) { save(); e.preventDefault(); e.returnValue = ''; } });
