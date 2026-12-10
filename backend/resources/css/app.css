@@ -1037,8 +1037,9 @@ body { background: var(--bg); min-height: 100vh; }
 .btn--danger-soft:hover { background: #FAD7D3; border-color: transparent; color: var(--red-text); }
 .btn--ghost { background: transparent; border-color: transparent; color: var(--tsu-blue-dark); box-shadow: none; }
 .btn--ghost:hover { background: rgba(11, 46, 79, .05); border-color: transparent; }
-.btn--ai { background: linear-gradient(120deg, #0B66C3 0%, #3A4FD0 55%, #6B45C4 100%); border: none; color: #fff; box-shadow: 0 8px 20px rgba(58, 79, 208, .25); }
-.btn--ai:hover { filter: brightness(1.05); color: #fff; }
+.btn--ai, .btn--ai:hover:not(:disabled) { background: linear-gradient(120deg, #0B66C3 0%, #3A4FD0 55%, #6B45C4 100%); }
+.btn--ai { border: none; color: #fff; box-shadow: 0 8px 20px rgba(58, 79, 208, .25); }
+.btn--ai:hover:not(:disabled) { filter: brightness(1.05); color: #fff; }
 /* В 2.0 значок «искры» стоит в самой кнопке — декоративную звёздочку из 1.x не показываем */
 .btn--ai::before, .btn--ai::after { content: none; display: none; }
 .btn--lg { min-height: 48px; padding: 0 22px; font-size: 15px; }
