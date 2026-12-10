@@ -206,8 +206,7 @@ a.card:hover { border-color: var(--tsu-blue); color: var(--text); }
 .t-orange { color: var(--orange-text); }
 
 /* ---------- Кнопки ---------- */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: #fff; color: var(--text); font: 500 15px var(--font); text-decoration: none; cursor: pointer; white-space: nowrap; }
-.btn:hover { color: var(--text); background: var(--surface-2); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: var(--radius-sm); border-width: 1px; border-style: solid; color: var(--text); font: 500 15px var(--font); text-decoration: none; cursor: pointer; white-space: nowrap; }
 .btn:disabled { color: var(--muted); cursor: not-allowed; background: #fff; }
 .btn--primary { background: var(--tsu-blue); border-color: var(--tsu-blue); color: #fff; }
 .btn--primary:hover { background: var(--tsu-blue-dark); color: #fff; }
@@ -227,7 +226,7 @@ a.card:hover { border-color: var(--tsu-blue); color: var(--text); }
 .btn--accent:disabled { background: var(--surface-2); border-color: var(--border); color: var(--muted); }
 .btn__count { min-width: 24px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--green); color: #fff; font-size: 12px; font-weight: 700; display: inline-grid; place-items: center; }
 .btn--accent:disabled .btn__count { background: #C3C8D3; }
-.btn--flag.is-on { background: var(--amber-bg); border-color: #E0A040; color: var(--amber-text); }
+.btn--flag.is-on, .btn--flag.is-on:hover { background: var(--amber-bg); border-color: #E0A040; color: var(--amber-text); }
 
 /* ---------- Чипы ---------- */
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 13px; font-weight: 500; white-space: nowrap; background: var(--divider); color: var(--text-2); border: none; font-family: inherit; }
@@ -874,7 +873,7 @@ a.file-card:hover { box-shadow: 0 8px 20px -10px rgba(11, 46, 79, .35); }
 .btn--ai:not(:disabled):hover::before, .btn--ai-soft:not(:disabled):hover::before { transform: rotate(72deg) scale(1.15); }
 
 /* Главная: градиентная кнопка ТюмГУ */
-/* Фон везде задаётся целиком: общий .btn:hover сбрасывает background и иначе стирает градиент */
+/* На наведении сохраняем градиент и меняем его положение */
 .btn--ai { border-color: transparent; color: #fff; background: var(--ai-btn) 0 0 / 220% 100%; box-shadow: 0 4px 14px -6px rgba(0, 114, 188, .6);
   transition: background-position .6s var(--ease-out), box-shadow .2s, color .15s; }
 .btn--ai:hover { color: #fff; background: var(--ai-btn) -60% 0 / 220% 100%; box-shadow: 0 8px 22px -8px rgba(0, 114, 188, .75); }
@@ -1024,11 +1023,13 @@ body { background: var(--bg); min-height: 100vh; }
 .glass--solid { background: rgba(255, 255, 255, .9); }
 
 /* Кнопки 2.0 */
-.btn { border-radius: 12px; font-weight: 600; font-size: 14px; border-color: rgba(11, 46, 79, .12); background: rgba(255, 255, 255, .92); }
-.btn:hover { background: #fff; border-color: rgba(11, 46, 79, .22); }
+.btn { border-radius: 12px; font-weight: 600; font-size: 14px; }
+/* Цвета варианта кнопки должны иметь приоритет над нейтральными. */
+:where(.btn) { border-color: rgba(11, 46, 79, .12); background: rgba(255, 255, 255, .92); }
+:where(.btn:hover) { background: #fff; border-color: rgba(11, 46, 79, .22); }
 .btn--primary { background: var(--tsu-blue); border-color: var(--tsu-blue); color: #fff; box-shadow: 0 6px 16px rgba(0, 114, 188, .22); }
 .btn--primary:hover { background: var(--tsu-blue-dark); border-color: var(--tsu-blue-dark); color: #fff; }
-.btn--primary:disabled { background: #9DBBD3; border-color: #9DBBD3; color: #fff; box-shadow: none; }
+.btn--primary:disabled { background: #9DBBD3; border-color: #9DBBD3; color: var(--navy); box-shadow: none; }
 .btn--dark { background: var(--navy); border-color: var(--navy); color: #fff; }
 .btn--dark:hover { background: var(--navy-2); color: #fff; }
 .btn--soft { background: var(--blue-bg); border-color: transparent; color: var(--tsu-blue-dark); }
