@@ -99,7 +99,8 @@ class UiData
         $tests = Test::where('course_id', CurrentUser::course()->id)->where('user_id', $teacher->id)
             ->with('groups')->withCount('questions')->latest('updated_at')->get();
         $best = Attempt::whereIn('test_id', $tests->pluck('id'))->whereIn('status', ['submitted', 'confirmed'])
-            ->selectRaw('test_id, user_id, max(percent) as best')->groupBy('test_id', 'user_id')->get()->groupBy('test_id');
+            ->selectRaw('test_id, user_id, max(case when adaptive_level is null then percent else adaptive_score end) as best')
+            ->groupBy('test_id', 'user_id')->get()->groupBy('test_id');
         $perGroup = User::where('role', User::ROLE_STUDENT)->selectRaw('group_id, count(*) as n')->groupBy('group_id')->pluck('n', 'group_id');
 
         return $this->teacherBase() + [
@@ -110,7 +111,7 @@ class UiData
                 $meta = match ($state) {
                     'draft' => 'Изменён '.$this->relativeDay($t->updated_at),
                     'training' => 'Прошли '.$mine->count().' '.$this->plural($mine->count(), 'раз', 'раза', 'раз'),
-                    'done' => $mine->count() ? 'Средний балл '.round($mine->avg('best')).' %' : 'Никто не сдал',
+                    'done' => $mine->avg('best') !== null ? 'Средний балл '.round($mine->avg('best')).($t->isAdaptive() ? ' из 100' : ' %') : 'Нет итоговых баллов',
                     'soon' => $students ? $students.' '.$this->plural($students, 'студент', 'студента', 'студентов') : 'Группа не выбрана',
                     default => 'Сдали '.$mine->count().' из '.max($students, $mine->count()),
                 };
@@ -149,6 +150,8 @@ class UiData
             'studentUrl' => route('student.start', $t),
             'previewUrl' => route('teacher.preview', ['test' => $t->code]),
             'started' => $t->attempts()->exists(),
+            'adaptive' => $t->isAdaptive(),
+            'adaptiveCount' => $t->adaptiveCount(),
             'individual' => $t->isIndividual(),
             'bankSize' => $t->bankSize(),
             'urls' => [
@@ -245,7 +248,10 @@ class UiData
             'review' => $t->reviewMode() !== 'none',
             'autoGrade' => $t->autoGrade(),
             'proctoring' => $t->setting('proctoring'),
-            'training' => $t->status === 'training',
+            'adaptive' => $t->isAdaptive(),
+            'adaptiveCount' => $t->adaptiveCount(),
+            'adaptiveThreshold' => $t->adaptiveThreshold(),
+            'training' => ! $t->graded || $t->status === 'training',
             'audienceAll' => $t->forAll() && $t->status !== 'draft',
             'groups' => $t->groups->pluck('id')->all(),
             'allGroups' => $groups->map(fn ($g) => ['id' => $g->id, 'name' => $g->name, 'students' => $g->students_count])->all(),
@@ -257,7 +263,7 @@ class UiData
     public function testAnalytics(Test $t): array
     {
         $t->loadMissing('groups', 'questions');
-        $max = $t->maxPoints();
+        $max = $t->isAdaptive() ? 100 : $t->maxPoints();
         $all = $t->attempts()->with('user')->get()->groupBy('user_id');
         $participants = $t->participants()->orderBy('name')->get()->keyBy('id');
         foreach ($all->keys() as $uid) {
@@ -271,18 +277,27 @@ class UiData
         foreach ($participants as $u) {
             $own = $all->get($u->id, collect());
             $done = $own->filter(fn (Attempt $a) => $a->isSubmitted());
-            $best = $done->sortByDesc(fn ($a) => [(float) $a->percent, $a->id])->first();
+            $adaptive = $t->isAdaptive() ? AdaptiveGrade::cell($own) : null;
+            $best = $t->isAdaptive() ? AdaptiveGrade::best($own) : $done->sortByDesc(fn ($a) => [(float) $a->percent, $a->id])->first();
+            $review = $adaptive['attempt'] ?? $best;
             if ($best) {
                 $bests->push($best);
             }
             $students[] = [
                 'name' => $u->name,
                 'initials' => $this->initials($u),
-                'state' => $best ? 'done' : ($own->isNotEmpty() ? 'progress' : 'none'),
-                'percent' => $best ? (int) $best->percent : null,
+                'state' => $adaptive ? 'done' : ($best ? 'done' : ($own->isNotEmpty() ? 'progress' : 'none')),
+                'adaptive' => $adaptive !== null,
+                'adaptiveLabel' => $adaptive['label'] ?? null,
+                'adaptiveScore' => $adaptive['score'] ?? null,
+                'levels' => $adaptive ? $done->sortBy('id')->map(fn ($level) => [
+                    'name' => Question::DIFFICULTIES[$level->adaptive_level],
+                    'url' => route('teacher.attempt', $level),
+                ])->values()->all() : [],
+                'percent' => $adaptive['percent'] ?? ($best ? (int) $best->percent : null),
                 'points' => $best ? $this->num($t->pointsFor($best)) : null,
-                'final' => $best ? $best->status === 'confirmed' : null,
-                'attemptUrl' => $best ? route('teacher.attempt', $best) : null,
+                'final' => $adaptive['final'] ?? ($best ? $best->status === 'confirmed' : null),
+                'attemptUrl' => $review ? route('teacher.attempt', $review) : null,
             ];
         }
         usort($students, fn ($a, $b) => [($a['state'] === 'done' ? 0 : ($a['state'] === 'progress' ? 1 : 2)), -($a['percent'] ?? 0), $a['name']]
@@ -296,13 +311,14 @@ class UiData
             $hi = $max * $edges[$i + 1];
             $bins[] = [
                 'label' => $this->num(round($lo, 1)).'–'.$this->num($i === 3 ? $max : round($hi - 0.1, 1)).' б.',
-                'count' => $bests->filter(fn ($a) => ($p = $a->exactPercent() / 100) >= $edges[$i] && $p < $edges[$i + 1])->count(),
+                'count' => $bests->filter(fn ($a) => ($p = ($a->adaptive_score ?? $a->exactPercent()) / 100) >= $edges[$i] && $p < $edges[$i + 1])->count(),
                 'tone' => ['red', 'amber', 'blue', 'green'][$i],
             ];
         }
 
         // Трудные вопросы: меньше всего полностью верных ответов в лучших попытках
-        $answers = Answer::whereIn('attempt_id', $bests->pluck('id'))->get()->groupBy('question_id');
+        $analyzed = $t->isAdaptive() ? $all->flatten(1)->where('status', 'confirmed') : $bests;
+        $answers = Answer::whereIn('attempt_id', $analyzed->pluck('id'))->get()->groupBy('question_id');
         $hard = [];
         foreach ($t->questions as $q) {
             $list = $answers->get($q->id, collect());
@@ -345,15 +361,17 @@ class UiData
         }
         usort($hard, fn ($a, $b) => $a['percent'] <=> $b['percent']);
 
-        $minutes = $bests->map(fn ($a) => $a->minutesSpent());
+        $minutes = $t->isAdaptive()
+            ? $all->map(fn ($own) => AdaptiveGrade::minutesSpent($own))->filter(fn ($minutes) => $minutes !== null)
+            : $bests->map(fn ($a) => $a->minutesSpent());
 
         return [
-            'submitted' => $bests->count(),
+            'submitted' => collect($students)->where('state', 'done')->count(),
             'total' => max($participants->count(), $bests->count()),
-            'avg' => $bests->count() ? $this->num(round($bests->avg(fn ($a) => $t->pointsFor($a)), 1)) : null,
+            'avg' => $bests->count() ? $this->num(round($bests->avg(fn ($a) => $a->adaptive_score ?? $t->pointsFor($a)), 1)) : null,
             'maxPoints' => $this->num($max),
             'avgMinutes' => $minutes->count() ? (int) round($minutes->avg()) : null,
-            'limitMinutes' => (int) $t->minutes,
+            'limitMinutes' => $t->isAdaptive() ? null : (int) $t->minutes,
             'students' => $students,
             'bins' => $bins,
             'hard' => array_slice($hard, 0, 4),
@@ -437,23 +455,27 @@ class UiData
             ->whereIn('status', ['grading', 'submitted', 'confirmed'])->get()
             ->groupBy(fn ($a) => $a->test_id.':'.$a->user_id);
 
-        $testRows = $tests->map(fn (Test $t) => [
-            'id' => $t->code,
-            'title' => $t->title,
-            'max' => $this->num($t->maxPoints()),
-            'groups' => $t->forAll() ? $groups->pluck('id')->all() : $t->groups->pluck('id')->all(),
-            'transferred' => $t->settings['transferred'] ?? [],
-        ])->values();
-
-        return $this->teacherBase() + [
-            'tests' => $testRows->all(),
-            'groups' => $groups->map(fn (Group $g) => [
+        $groupRows = $groups->map(fn (Group $g) => [
                 'id' => $g->id,
                 'name' => $g->name,
                 'students' => $g->students->map(function (User $u) use ($tests, $attempts) {
                     $cells = [];
                     foreach ($tests as $t) {
                         $own = $attempts->get($t->id.':'.$u->id);
+                        if ($own && $t->isAdaptive()) {
+                            $grade = AdaptiveGrade::cell($own);
+                            $points = isset($grade['score']) ? $t->points($grade['score']) ?? $grade['score'] : null;
+                            $cells[$t->code] = [
+                                'adaptive' => true,
+                                'label' => $grade['label'],
+                                'score' => $grade['score'],
+                                'points' => isset($points) ? $this->num($points) : null,
+                                'tone' => $this->tone($grade['score'] ?? 0),
+                                'final' => $grade['final'],
+                                'url' => route('teacher.attempt', $grade['attempt']),
+                            ];
+                            continue;
+                        }
                         $a = $own?->sortByDesc(fn ($a) => [(float) $a->percent, $a->id])->first();
                         $cells[$t->code] = $a ? [
                             'points' => $this->num($t->pointsFor($a)),
@@ -465,8 +487,33 @@ class UiData
 
                     return ['id' => $u->id, 'name' => $u->name, 'initials' => $this->initials($u), 'cells' => $cells, 'pending' => $u->isPending()];
                 })->values()->all(),
-            ])->values()->all(),
-        ];
+            ])->values();
+        $testRows = $tests->map(function (Test $t) use ($groupRows, $groups) {
+            $snapshots = [];
+            if ($t->isAdaptive()) {
+                foreach ($groupRows as $group) {
+                    $points = [];
+                    foreach ($group['students'] as $student) {
+                        if (isset($student['cells'][$t->code]['points'])) {
+                            $points[$student['id']] = $student['cells'][$t->code]['points'];
+                        }
+                    }
+                    $snapshots[$group['id']] = JournalTransfer::hashColumn($points);
+                }
+            }
+
+            return [
+                'id' => $t->code,
+                'title' => $t->title,
+                'max' => $this->num($t->maxPoints()),
+                'adaptive' => $t->isAdaptive(),
+                'groups' => $t->forAll() ? $groups->modelKeys() : $t->groups->modelKeys(),
+                'transferred' => JournalTransfer::currentMarks($t, $snapshots),
+                'transferSnapshots' => $snapshots,
+            ];
+        })->values();
+
+        return $this->teacherBase() + ['tests' => $testRows->all(), 'groups' => $groupRows->all()];
     }
 
     public function groupsPage(): array
@@ -532,6 +579,9 @@ class UiData
 
         $rows = $tests->map(function (Test $t) use ($mine) {
             $own = $mine->get($t->id, collect());
+            if ($t->isAdaptive()) {
+                return $this->adaptiveStudentTest($t, $own);
+            }
             $done = $own->filter(fn (Attempt $a) => $a->isSubmitted());
             $inProgress = $own->first(fn (Attempt $a) => ! $a->isSubmitted());
             $left = max(0, (int) $t->attempts_allowed - $done->count());
@@ -588,6 +638,52 @@ class UiData
         ];
     }
 
+    private function adaptiveStudentTest(Test $test, Collection $attempts): array
+    {
+        $progress = $test->adaptiveState(CurrentUser::student(), $attempts->whereNotNull('adaptive_level'));
+        $state = $progress['state'];
+        $deadline = $progress['deadline'];
+        $lastAttempt = $progress['lastAttemptId'];
+        $resultUrl = $lastAttempt ? route('student.result', ['attempt' => $lastAttempt]) : null;
+        $count = $test->adaptiveCount();
+
+        return [
+            'id' => $test->code,
+            'title' => $test->title,
+            'bucket' => match ($state) {
+                'ready', 'active', 'continue' => 'todo',
+                'review', 'finished' => 'done',
+                default => $attempts->isEmpty() ? 'other' : 'done',
+            },
+            'subtitle' => CurrentUser::course()->title.' · адаптивная сложность',
+            'facts' => $count.' '.$this->plural($count, 'вопрос', 'вопроса', 'вопросов').' на уровень'
+                .($test->minutes ? ' · '.$test->minutes.' мин на уровень' : ''),
+            'chip' => match (true) {
+                $state === 'review' => ['На проверке', 'amber'],
+                $state === 'finished' => ['Завершён', 'gray'],
+                $state === 'unavailable' => [$this->stateLabel($test, false), 'gray'],
+                $deadline !== null => ['До '.$deadline->translatedFormat('j F, H:i'), 'green'],
+                default => ['Открыт', 'green'],
+            },
+            'urgent' => null,
+            'status' => match ($state) {
+                'ready' => 'Не начат',
+                'active' => 'Уровень начат',
+                'review' => 'Уровень на проверке',
+                'continue' => 'Доступен следующий уровень',
+                'finished' => $progress['bestScore'] !== null ? $progress['bestScore'].' из 100' : 'Не зачтено',
+                default => 'Тест недоступен',
+            },
+            'action' => match ($state) {
+                'ready' => ['Начать', route('student.start', $test)],
+                'active' => ['Продолжить', route('student.test', ['test' => $test->code])],
+                'continue' => ['Продолжить', $resultUrl],
+                default => $resultUrl ? ['Результат', $resultUrl] : null,
+            },
+            'cover' => $this->cover($test),
+        ];
+    }
+
     public function studentStart(Test $t, User $student): array
     {
         $done = $t->attempts()->where('user_id', $student->id)->whereIn('status', ['submitted', 'confirmed', 'grading'])->count();
@@ -606,16 +702,18 @@ class UiData
                 'id' => $t->code,
                 'title' => $t->title,
                 'subtitle' => CurrentUser::course()->title.($t->deadline_at ? ' · до '.$t->deadline_at->translatedFormat('j F, H:i') : ''),
-                'questions' => $count,
-                'questionsLabel' => $this->plural($count, 'вопрос', 'вопроса', 'вопросов'),
+                'questions' => $t->isAdaptive() ? $t->adaptiveCount() : $count,
+                'questionsLabel' => $t->isAdaptive() ? 'вопросов на уровень' : $this->plural($count, 'вопрос', 'вопроса', 'вопросов'),
                 'minutes' => (int) $t->minutes,
-                'attemptsLeft' => $left,
-                'attemptsLabel' => $this->plural($left, 'попытка', 'попытки', 'попыток'),
+                'attemptsLeft' => $t->isAdaptive() ? 1 : $left,
+                'attemptsLabel' => $t->isAdaptive() ? 'попытка на уровень' : $this->plural($left, 'попытка', 'попытки', 'попыток'),
                 'closing' => $closing,
                 'strict' => $t->isProctored(),
                 'review' => $t->reviewMode() !== 'none',
-                'canStart' => $t->isOpenNow() && $left > 0 && $count > 0,
-                'startUrl' => route('student.test', ['test' => $t->code]),
+                'adaptive' => $t->isAdaptive(),
+                'threshold' => $t->adaptiveThreshold(),
+                'canStart' => $t->isAdaptive() ? $t->adaptiveState($student)['state'] === 'ready' : ($t->isOpenNow() && $left > 0 && $count > 0),
+                'startUrl' => $t->isAdaptive() ? route('student.level.start', ['test' => $t, 'level' => 'easy']) : route('student.test', ['test' => $t->code]),
                 'cover' => $this->cover($t),
             ],
         ];
@@ -629,7 +727,9 @@ class UiData
             ->orderByDesc('submitted_at')->get();
         $graded = $attempts->filter(fn ($a) => $a->test->status !== 'training');
         // Лучшая попытка по каждому тесту — в журнал идёт она
-        $best = $graded->groupBy('test_id')->map(fn ($own) => $own->sortByDesc(fn ($a) => [(float) $a->percent, $a->id])->first());
+        $byTest = $graded->groupBy('test_id');
+        $best = $byTest->map(fn ($own) => $own->first()->test->isAdaptive() ? AdaptiveGrade::best($own)
+            : $own->sortByDesc(fn ($a) => [(float) $a->percent, $a->id])->first())->filter();
         $points = $best->sum(fn ($a) => $a->test->pointsFor($a));
         $maxPoints = $best->sum(fn ($a) => $a->test->maxPoints());
 
@@ -669,8 +769,8 @@ class UiData
             'me' => $this->me($student),
             'course' => CurrentUser::course()->title,
             'stats' => [
-                'tests' => $best->count(),
-                'avg' => $best->count() ? (int) round($best->avg('percent')) : null,
+                'tests' => $byTest->count(),
+                'avg' => $best->count() ? (int) round($best->avg(fn ($a) => $a->adaptive_score ?? $a->percent)) : null,
                 'points' => $this->num(round($points, 1)),
                 'maxPoints' => $this->num(round($maxPoints, 1)),
             ],
@@ -682,10 +782,13 @@ class UiData
                     'id' => $a->id,
                     'title' => $test->title,
                     'kind' => $test->status === 'training' ? 'training' : 'test',
-                    'date' => $this->relativeDay($a->submitted_at, true).' · попытка '.$own.' из '.max($own, (int) $test->attempts_allowed),
+                    'date' => $this->relativeDay($a->submitted_at, true).' · '.($a->adaptive_level
+                        ? Question::DIFFICULTIES[$a->adaptive_level].' уровень' : 'попытка '.$own.' из '.max($own, (int) $test->attempts_allowed)),
                     'checking' => $a->status !== 'confirmed',
-                    'score' => $this->num($test->pointsFor($a)).' из '.$this->num($test->maxPoints()),
-                    'percent' => (int) $a->percent,
+                    'score' => $a->adaptive_level ? (isset($a->adaptive_score) ? $a->adaptive_score.' из 100' : 'Не зачтено')
+                        : $this->num($test->pointsFor($a)).' из '.$this->num($test->maxPoints()),
+                    'percent' => $a->adaptive_level ? round($a->exactPercent(), 2) : (int) $a->percent,
+                    'adaptiveLevel' => $a->adaptive_level,
                     'cover' => $this->cover($test),
                     'url' => route('student.result', ['attempt' => $a->id]),
                 ];
@@ -747,9 +850,15 @@ class UiData
                 'id' => $attempt->id,
                 'title' => $test->title,
                 'who' => $forTeacher ? ['name' => $student->name, 'email' => $student->email, 'group' => $attempt->group?->name ?? $student->group?->name] : null,
-                'label' => $test->title.' · попытка '.($own->search($attempt->id) + 1).' из '.max($own->count(), (int) $test->attempts_allowed),
-                'points' => $this->num($test->pointsFor($attempt)),
-                'maxPoints' => $this->num($test->maxPoints()),
+                'label' => $test->title.' · '.($attempt->adaptive_level ? Question::DIFFICULTIES[$attempt->adaptive_level].' уровень'
+                    : 'попытка '.($own->search($attempt->id) + 1).' из '.max($own->count(), (int) $test->attempts_allowed)),
+                'adaptiveLevel' => $attempt->adaptive_level,
+                'adaptiveScore' => $attempt->adaptive_score,
+                'adaptiveBestScore' => $attempt->adaptive_level ? $test->attempts()->where('user_id', $student->id)
+                    ->where('status', 'confirmed')->max('adaptive_score') : null,
+                'levelPercent' => round($attempt->exactPercent(), 2),
+                'points' => $attempt->adaptive_level ? $attempt->adaptive_score : $this->num($test->pointsFor($attempt)),
+                'maxPoints' => $attempt->adaptive_level ? '100' : $this->num($test->maxPoints()),
                 'right' => $right,
                 'total' => $list->count(),
                 'minutes' => $attempt->minutesSpent(),
@@ -760,7 +869,7 @@ class UiData
                 'open' => $open,
                 'note' => $open ? null : ($test->reviewMode() === 'none'
                     ? 'Преподаватель не открыл разбор этого теста.'
-                    : 'Разбор откроется, когда закончатся попытки или тест закроется.'),
+                    : ($attempt->adaptive_level ? 'Разбор откроется после завершения теста.' : 'Разбор откроется, когда закончатся попытки или тест закроется.')),
                 'summaryUrl' => $open && ! $forTeacher ? route('api.attempt.summary', $attempt) : null,
                 'summary' => $attempt->cachedMentorSummary(),
                 'items' => $open ? $items : [],

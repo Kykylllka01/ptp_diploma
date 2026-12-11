@@ -3,13 +3,15 @@
   var A = window.App, M = A.M, esc = A.esc, ic = A.ic;
   var T = M.test, S = M.settings;
   var started = T.started;
+  var adaptiveExpanded = false;
 
   var RULES = [
-    ['shuffle', 'Перемешать вопросы', 'shuffle', '#E1F2FB', '#0072BC', 'Порядок вопросов и вариантов у каждого студента свой.', true],
-    ['individual', 'Свой вариант каждому', 'grid', '#EFE8FB', '#5B3BA8', 'Каждый получит случайный набор вопросов из банка теста — поровну лёгких, средних и сложных.', true],
+    ['shuffle', 'Перемешать вопросы', 'shuffle', '#E1F2FB', '#0072BC', 'Меняет порядок вопросов и вариантов ответов. В режиме «Свой вариант каждому» уменьшает совпадения между наборами из банка.', true],
+    ['individual', 'Свой вариант каждому', 'grid', '#EFE8FB', '#5B3BA8', 'Каждый получает набор вопросов из банка теста. Система распределяет задания по сложности настолько равномерно, насколько хватает вопросов.', true],
     ['review', 'Разбор после сдачи', 'eye', '#E2F3EA', '#1F6B45', 'После сдачи студент видит свои ответы: верно или нет, баллы и рекомендации ИИ. Правильные ответы не показываются никогда.'],
     ['autoGrade', 'Автооценка развёрнутых ответов', 'sparkle', '#FFF1DC', '#8A5300', 'ИИ оценивает развёрнутые ответы строго по критериям: два независимых прогона, при расхождении третий, итог — медиана. Балл сразу идёт в журнал. Выключите, чтобы оценивать вручную.'],
     ['proctoring', 'Строгий контроль', 'shield', '#FDE8E6', '#A3201A', 'Уход со страницы теста скрывает вопросы и записывается — вы увидите, когда и на сколько студент уходил.'],
+    ['adaptive', 'Адаптивная сложность', 'trend', '#E1F2FB', '#0072BC', 'Студент начинает с лёгкого уровня. После зачёта можно закончить тест или перейти дальше. В журнале сохраняется лучший балл.', true],
     ['training', 'Тренировка', 'trend', 'rgba(11,46,79,.06)', '#0B2E4F', 'Без оценки и без журнала: студент проверяет себя после каждого ответа и может проходить сколько угодно раз.']
   ];
   var KEY = { autoGrade: 'auto_grade', bankSize: 'bank_size' };
@@ -25,6 +27,19 @@
       '<label class="btn" style="cursor:pointer">' + ic('upload', 16) + 'Загрузить<input type="file" id="cover-file" accept="image/png,image/jpeg,image/webp" hidden></label></div></div>';
   }
 
+  function adaptiveBox() {
+    var count = S.adaptiveCount, threshold = S.adaptiveThreshold;
+    var locked = started ? ' disabled' : '';
+    return '<details class="setcard" id="adaptive-rules"' + (adaptiveExpanded ? ' open' : '') + '><summary>Параметры уровней</summary>' +
+      '<p class="hint">По ' + count + ' на уровень, до ' + (3 * count) + ' вопросов за тест. Порог ' + threshold + '%. Одна попытка на каждый уровень.</p>' +
+      '<p class="hint">Если в банке есть запас, система подбирает наборы с меньшим числом общих вопросов у студентов.</p>' +
+      '<div class="three"><label><span class="lbl2">Вопросов на уровень</span><input class="input" type="number" id="s-acount" min="1" max="500" value="' + count + '"' + locked + '></label>' +
+      '<label><span class="lbl2">Порог прохождения, %</span><input class="input" type="number" id="s-athreshold" min="1" max="99" value="' + threshold + '"' + locked + '></label>' +
+      '<label><span class="lbl2">Минут на уровень</span><input class="input" type="number" id="s-min" min="0" max="600" value="' + S.minutes + '"' + locked + '></label></div>' +
+      '<p class="hint">Каждый уровень получает свой таймер. 0 минут снимает ограничение по времени уровня. Срок закрытия теста задаётся отдельно.</p>' +
+      '<p class="hint">За лёгкий уровень начисляется 61–75 баллов, за средний 76–90, за сложный 91–100. Например, при пороге ' + threshold + '% результат ровно на пороге принесёт 61 балл на лёгком уровне. Провал завершает тест.</p></details>';
+  }
+
   function groupsBox() {
     var chosen = S.allGroups.filter(function (g) { return S.groups.indexOf(g.id) >= 0; });
     var rest = S.allGroups.filter(function (g) { return S.groups.indexOf(g.id) < 0; });
@@ -36,7 +51,8 @@
         rest.map(function (g) { return '<button type="button" role="menuitem" class="menu__item" data-g-add="' + g.id + '">' + esc(g.name) + ' <span class="muted xsmall">' + g.students + ' чел.</span></button>'; }).join('') +
         '<div class="menu__sep"></div><a role="menuitem" class="menu__item" href="/teacher/journal/groups">Создать группу…</a></div></div>'
         : '<a class="addchip" href="/teacher/journal/groups" style="text-decoration:none">' + ic('plus', 14) + 'Создать группу</a>') + '</div>' +
-      (chosen.length ? '' : '<p class="hint mt-s" style="color:var(--red-text)">Пока группа не выбрана, тест никто не увидит.</p>') + '</div>';
+      (chosen.length ? '' : (S.audienceAll ? '<p class="hint mt-s">Тест открыт для всех студентов курса.</p>'
+        : '<p class="hint mt-s" style="color:var(--red-text)">Пока группа не выбрана, тест никто не увидит.</p>')) + '</div>';
   }
 
   function render() {
@@ -49,15 +65,18 @@
           '<div class="dt"><span>до</span><input class="input" type="date" id="s-dd" value="' + esc(S.deadlineDate || '') + '" aria-label="Дата закрытия"><input class="input" type="time" id="s-dt" value="' + esc(S.deadlineTime || '') + '" aria-label="Время закрытия"></div>' +
           '<p class="hint mt-s">Без даты открытия тест откроется сразу после публикации, без даты закрытия — будет открыт, пока вы его не завершите.</p></div>' +
         '<div class="glass setcard"><h3>Длительность и баллы</h3><div class="three">' +
+          (S.adaptive ? '<p class="small">Одна попытка на каждый уровень. Максимум за три уровня — 100 баллов.</p>' :
           '<label><span class="lbl2">Время на тест</span><span class="unit"><input class="input" type="number" min="0" max="600" id="s-min" value="' + S.minutes + '"><span>мин</span></span></label>' +
-          '<label><span class="lbl2">Попытки</span><span class="unit"><input class="input" type="number" min="1" max="99" id="s-att" value="' + S.attempts + '"><span>раз</span></span></label>' +
-          '<label><span class="lbl2">Баллы за тест <span class="info" tabindex="0" data-tip="Сколько баллов тест даёт в журнал. Пусто — сумма баллов вопросов (сейчас ' + esc(S.maxPoints) + ').">i</span></span><span class="unit"><input class="input" type="number" min="0" max="1000" step="0.5" id="s-w" value="' + (S.weight != null ? S.weight : '') + '" placeholder="' + esc(S.maxPoints) + '"><span>баллов</span></span></label>' +
+          '<label><span class="lbl2">Попытки</span><span class="unit"><input class="input" type="number" min="1" max="99" id="s-att" value="' + S.attempts + '"><span>раз</span></span></label>') +
+          '<label><span class="lbl2">Баллы за тест <span class="info" tabindex="0" data-tip="Сколько баллов тест даёт в журнал. ' + (S.adaptive ? 'Пусто — лучший балл из 100.' : 'Пусто — сумма баллов вопросов (сейчас ' + esc(S.maxPoints) + ').') + '">i</span></span><span class="unit"><input class="input" type="number" min="0" max="1000" step="0.5" id="s-w" value="' + (S.weight != null ? S.weight : '') + '" placeholder="' + (S.adaptive ? 100 : esc(S.maxPoints)) + '"><span>баллов</span></span></label>' +
         '</div>' + (S.minutes === 0 ? '<p class="hint mt-s">0 минут — без ограничения времени.</p>' : '') + '</div>' +
       '</div><div>' +
         '<div class="eyebrow" style="margin:0 0 8px 4px">Правила прохождения</div>' +
         '<div class="glass" style="padding:6px 4px">' + RULES.map(function (r) {
+          if ((S.training && r[0] === 'adaptive') || (S.adaptive && ['individual', 'training'].indexOf(r[0]) >= 0)) return '';
           var on = !!S[r[0]], lockedRule = started && r[6];
           return '<div class="rule"><span class="rule__icon" style="background:' + r[3] + ';color:' + r[4] + '">' + ic(r[2], 16) + '</span><span class="rule__t">' + esc(r[1]) + ' <span class="info" tabindex="0" data-tip="' + esc(r[5] + (lockedRule ? ' Тест уже проходили — менять нельзя.' : '')) + '">i</span></span>' + sw(r[0], on, lockedRule) + '</div>' +
+            (r[0] === 'adaptive' && on ? adaptiveBox() : '') +
             (r[0] === 'individual' && on ? '<div class="rule" style="padding-left:56px;border-top:none"><span class="small grow">Вопросов каждому</span><span class="stepper"><button type="button" data-bank="-1" aria-label="Меньше"' + (started ? ' disabled' : '') + '>−</button><input type="number" id="s-bank" value="' + (S.bankSize || '') + '" min="1" max="500" aria-label="Вопросов каждому"' + (started ? ' readonly' : '') + '><button type="button" data-bank="1" aria-label="Больше"' + (started ? ' disabled' : '') + '>+</button></span><span class="xsmall muted">из ' + T.count + '</span></div>' : '');
         }).join('') + '</div>' +
         '<div style="margin-top:12px">' + groupsBox() + '</div>' +
@@ -91,12 +110,25 @@
   function dt(d, t, end) { return d ? d + ' ' + (t || (end ? '23:59' : '00:00')) + ':00' : null; }
 
   var main = A.$('#main');
+  document.addEventListener('test-settings-changed', function (e) {
+    S = e.detail.settings;
+    Object.assign(T, e.detail.test);
+    render();
+  });
+  main.addEventListener('toggle', function (e) {
+    if (e.target.id === 'adaptive-rules') adaptiveExpanded = e.target.open;
+  }, true);
   main.addEventListener('change', function (e) {
     var el = e.target, id = el.id, k;
     if (id === 's-title') { if (!el.value.trim()) { A.toast('Название не может быть пустым', true); el.value = S.title; return; } patch({ title: el.value.trim() }); }
     else if (id === 's-od' || id === 's-ot') patch({ opens_at: dt(A.$('#s-od').value, A.$('#s-ot').value) });
     else if (id === 's-dd' || id === 's-dt') patch({ deadline_at: dt(A.$('#s-dd').value, A.$('#s-dt').value, true) });
-    else if (id === 's-min') patch({ minutes: Math.max(0, parseInt(el.value, 10) || 0) }).then(function () { A.keepFocus(render); });
+    else if (id === 's-min' || id === 's-acount' || id === 's-athreshold') {
+      if (!el.value || !el.reportValidity()) { A.keepFocus(render); return; }
+      var value = {};
+      value[{'s-min': 'minutes', 's-acount': 'adaptive_count', 's-athreshold': 'adaptive_threshold'}[id]] = Number(el.value);
+      patch(value).then(function () { A.keepFocus(render); });
+    }
     else if (id === 's-att') patch({ attempts: Math.max(1, parseInt(el.value, 10) || 1) });
     else if (id === 's-w') patch({ weight: el.value === '' ? null : Number(el.value) });
     else if (id === 's-bank') patch({ bank_size: Math.max(1, parseInt(el.value, 10) || 1) });

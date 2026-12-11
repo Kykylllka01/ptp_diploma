@@ -44,8 +44,8 @@
     <div class="row" style="justify-content:space-between"><b>Вопросы</b><span class="xsmall muted" id="answered"></span></div>
     <div class="qnav" id="qnav"></div>
     <div class="legend" id="legend"></div>
-    <button type="button" class="btn btn--dark btn--lg btn--block" id="finish" style="margin-top:16px">Завершить тест</button>
-    <div class="xsmall muted save-status" style="margin-top:12px;text-align:center" id="autosave" role="status">Если время выйдет, тест сдастся сам с сохранёнными ответами</div>
+    <button type="button" class="btn btn--dark btn--lg btn--block" id="finish" style="margin-top:16px">{{ empty($appData['attempt']['level']) ? 'Завершить тест' : 'Сдать уровень' }}</button>
+    <div class="xsmall muted save-status" style="margin-top:12px;text-align:center" id="autosave" role="status">Если время выйдет, {{ empty($appData['attempt']['level']) ? 'тест' : 'уровень' }} сдастся сам с сохранёнными ответами</div>
   </aside>
 </main>
 @endsection

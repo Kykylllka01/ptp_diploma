@@ -14,17 +14,26 @@
       (list.length ? list.map(function (s) {
         var tone = s.percent >= 85 ? 'green' : s.percent >= 70 ? 'blue' : s.percent >= 50 ? 'amber' : 'red';
         var inner = '<span class="ava">' + esc(s.initials) + '</span><span class="grow" style="font-weight:500">' + esc(s.name) + '</span>' +
-          (s.state === 'done'
+          (s.adaptive
+            ? '<span>' + (s.adaptiveScore != null ? '<b>' + esc(s.adaptiveScore) + ' из 100</b> · ' + esc(s.points) + ' б. в курс' : '') +
+              (s.adaptiveLabel ? ' <span class="chip chip--gray">' + esc(s.adaptiveLabel) + '</span>' : '') + '</span>'
+            : s.state === 'done'
             ? '<b style="width:44px;text-align:right">' + s.percent + ' %</b><span class="bar bar--' + tone + '" style="width:80px"><i style="width:' + s.percent + '%"></i></span><span style="width:64px;text-align:right">' + esc(s.points) + ' б.</span>' +
               (s.final ? '' : '<span class="chip chip--gray" title="Развёрнутые ответы ещё проверяются">проверка</span>')
             : '<span class="bar" style="width:80px"></span><span class="chip ' + (s.state === 'progress' ? 'chip--blue' : 'chip--gray') + '" style="width:120px;justify-content:center">' + (s.state === 'progress' ? 'Проходит сейчас' : 'Не начал') + '</span>');
+        if (s.adaptive) {
+          var links = s.levels.map(function (level) {
+            return '<a class="linkbtn" href="' + esc(level.url) + '">' + esc(level.name) + '</a>';
+          }).join(' · ');
+          return '<div class="srow">' + inner + '<span class="xsmall">' + links + '</span></div>';
+        }
         return s.attemptUrl ? '<a class="srow" href="' + esc(s.attemptUrl) + '">' + inner + '</a>' : '<div class="srow">' + inner + '</div>';
       }).join('') : '<p class="muted small" style="padding:0 14px 16px">' + (S.students.length ? 'Таких студентов нет.' : 'Тест пока никому не назначен — выберите группу в параметрах.') + '</p>') + '</div>';
   }
 
   function hist() {
     var max = Math.max.apply(null, S.bins.map(function (b) { return b.count; }).concat([1]));
-    return '<div class="glass glass--pad"><div class="row" style="justify-content:space-between"><h2 class="h3">Распределение баллов</h2><span class="chip" style="background:var(--navy);color:#fff">Тест стоит ' + esc(S.maxPoints) + ' б.</span></div>' +
+    return '<div class="glass glass--pad"><div class="row" style="justify-content:space-between"><h2 class="h3">Распределение баллов</h2><span class="chip" style="background:var(--navy);color:#fff">' + (T.adaptive ? 'Шкала до 100 б.' : 'Тест стоит ' + esc(S.maxPoints) + ' б.') + '</span></div>' +
       '<div class="hist mt">' + S.bins.map(function (b) {
         return '<div class="hist__col"><span>' + b.count + '</span><i class="tone-' + b.tone + '" style="height:' + Math.round(b.count / max * 100) + '%"></i></div>';
       }).join('') + '</div><div class="hist__axis">' + S.bins.map(function (b) { return '<span>' + esc(b.label) + '</span>'; }).join('') + '</div></div>';

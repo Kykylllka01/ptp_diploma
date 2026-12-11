@@ -19,19 +19,22 @@ class AnalyticsService
     public function forTest(Test $test): array
     {
         // Студент с несколькими попытками — один студент: в аналитику идёт его лучшая попытка
-        $attempts = $test->attempts()->with(['user.group', 'group'])->whereIn('status', ['submitted', 'confirmed'])->get()
-            ->groupBy('user_id')->map(fn ($own) => $own->sortByDesc('percent')->first())->values();
+        $all = $test->attempts()->with(['user.group', 'group'])
+            ->whereIn('status', $test->isAdaptive() ? ['grading', 'submitted', 'confirmed'] : ['submitted', 'confirmed'])->get();
+        $groups = $all->groupBy('user_id');
+        $attempts = $groups->map(fn ($own) => $test->isAdaptive() ? AdaptiveGrade::best($own) : $own->sortByDesc('percent')->first())->filter()->values();
         $total = $test->participants()->count();
 
         $histogram = array_fill(0, 9, 0);
         foreach ($attempts as $a) {
-            $histogram[max(0, min(8, intdiv((int) $a->percent, 10) - 1))]++;
+            $histogram[max(0, min(8, intdiv((int) ($a->adaptive_score ?? $a->percent), 10) - 1))]++;
         }
 
-        $minutes = $attempts->map(fn ($a) => $a->minutesSpent())->sort()->values();
-        $median = $minutes->count() ? (int) $minutes->median() : 0;
+        $minutes = $test->isAdaptive() ? $groups->map(fn ($own) => AdaptiveGrade::minutesSpent($own))->filter(fn ($value) => $value !== null)
+            : $attempts->map(fn ($a) => $a->minutesSpent());
 
-        $answers = Answer::whereIn('attempt_id', $attempts->pluck('id'))->get()->groupBy('question_id');
+        $analyzed = $test->isAdaptive() ? $all->where('status', 'confirmed') : $attempts;
+        $answers = Answer::whereIn('attempt_id', $analyzed->pluck('id'))->get()->groupBy('question_id');
         // Балл по (попытка, вопрос) одной картой — для выгрузки без перебора всех ответов на каждую ячейку
         $scoreOf = [];
         foreach ($answers->flatten(1) as $ans) {
@@ -78,11 +81,11 @@ class AnalyticsService
 
         return [
             'testId' => $test->code,
-            'submitted' => $attempts->count(),
-            'total' => max($total, $attempts->count()),
+            'submitted' => $groups->count(),
+            'total' => max($total, $groups->count()),
             // Без сдач — null («—» на экране), а не «0 %» и «0 мин», будто кто-то сдал на ноль
-            'avg' => $attempts->count() ? (int) round($attempts->avg('percent')) : null,
-            'medianMinutes' => $attempts->count() ? $median : null,
+            'avg' => $attempts->count() ? (int) round($attempts->avg(fn ($a) => $a->adaptive_score ?? $a->percent)) : null,
+            'medianMinutes' => $minutes->count() ? ($test->isAdaptive() ? (int) round($minutes->median()) : (int) $minutes->median()) : null,
             // Ответы этого теста, которые ждут подтверждения преподавателем (а не очередь всех тестов)
             'pending' => \App\Models\Review::where('status', 'pending')
                 ->whereHas('answer.attempt', fn ($q) => $q->where('test_id', $test->id))->count(),
@@ -100,18 +103,29 @@ class AnalyticsService
             'problems' => array_slice($problems, 0, 6),
             // Для выгрузки в Excel: строка на студента, баллы по каждому вопросу
             'questionCodes' => $questions->pluck('code')->all(),
-            'students' => $attempts->sortBy(fn ($a) => $a->user->name)->values()->map(fn ($a) => [
-                'name' => $a->user->name,
-                'group' => $a->group?->name ?? $a->user->group?->name,
-                'submitted' => $a->submitted_at?->format('d.m.Y H:i'),
-                'minutes' => $a->minutesSpent(),
-                'score' => (float) $a->score,
-                'max' => (float) $a->max_score,
-                'percent' => (int) $a->percent,
-                'status' => $a->status === 'confirmed' ? 'итог' : 'предварительно',
-                // Пусто — вопроса не было в варианте студента (индивидуальный тест)
-                'byQuestion' => $questions->map(fn ($q) => isset($scoreOf[$a->id][$q->id]) ? (float) $scoreOf[$a->id][$q->id] : '')->all(),
-            ])->all(),
+            'students' => $groups->map(function ($own) use ($test, $questions, $scoreOf) {
+                $grade = $test->isAdaptive() ? AdaptiveGrade::cell($own) : null;
+                $a = $grade['attempt'] ?? $own->sortByDesc('percent')->first();
+                $marks = $scoreOf[$a->id] ?? [];
+                if ($grade) {
+                    $marks = [];
+                    foreach ($own->where('status', 'confirmed') as $level) {
+                        $marks += $scoreOf[$level->id] ?? [];
+                    }
+                }
+
+                return [
+                    'name' => $a->user->name,
+                    'group' => $a->group?->name ?? $a->user->group?->name,
+                    'submitted' => $a->submitted_at?->format('d.m.Y H:i'),
+                    'minutes' => $grade ? round(AdaptiveGrade::minutesSpent($own) ?? 0) : $a->minutesSpent(),
+                    'score' => $grade ? $grade['score'] : (float) $a->score,
+                    'max' => $grade ? 100 : (float) $a->max_score,
+                    'percent' => $grade ? $grade['percent'] : (int) $a->percent,
+                    'status' => $grade['label'] ?? ($a->status === 'confirmed' ? 'итог' : 'предварительно'),
+                    'byQuestion' => $questions->map(fn ($q) => isset($marks[$q->id]) ? (float) $marks[$q->id] : '')->all(),
+                ];
+            })->sortBy('name')->values()->all(),
         ];
     }
 
@@ -123,12 +137,16 @@ class AnalyticsService
     public function forCourse(int $courseId): array
     {
         $tests = Test::with('groups')->where('course_id', $courseId)->where('status', '!=', 'draft')->orderBy('id')->get();
-        $best = Attempt::whereIn('test_id', $tests->pluck('id'))->whereIn('status', ['submitted', 'confirmed'])
-            ->get(['id', 'test_id', 'user_id', 'group_id', 'percent', 'submitted_at'])
-            ->groupBy(fn ($a) => $a->test_id.':'.$a->user_id)
-            ->map(fn ($own) => $own->sortByDesc(fn ($a) => [(float) $a->percent, $a->id])->first())->values();
+        $all = Attempt::whereIn('test_id', $tests->pluck('id'))
+            ->where(fn ($q) => $q->whereIn('status', ['submitted', 'confirmed'])->orWhere(fn ($q) => $q->whereNotNull('adaptive_level')->where('status', 'grading')))
+            ->get(['id', 'test_id', 'user_id', 'group_id', 'status', 'percent', 'adaptive_level', 'adaptive_score', 'submitted_at']);
+        $byStudentTest = $all->groupBy(fn ($a) => $a->test_id.':'.$a->user_id);
+        $submitted = $byStudentTest->map(fn ($own) => $own->sortByDesc('id')->first())->values();
+        $best = $byStudentTest->map(fn ($own) => $own->first()->adaptive_level ? AdaptiveGrade::best($own)
+                : $own->sortByDesc(fn ($a) => [(float) $a->percent, $a->id])->first())->filter()->values();
 
-        $answers = Answer::whereIn('attempt_id', $best->pluck('id'))->get(['attempt_id', 'question_id', 'score', 'max_score', 'is_final']);
+        $analyzed = $all->whereNotNull('adaptive_level')->where('status', 'confirmed')->pluck('id')->merge($best->pluck('id'))->unique();
+        $answers = Answer::whereIn('attempt_id', $analyzed)->get(['attempt_id', 'question_id', 'score', 'max_score', 'is_final']);
         $questions = Question::whereIn('id', $answers->pluck('question_id')->unique())->get(['id', 'code', 'text', 'topic', 'type'])->keyBy('id');
         // Развёрнутый ответ, который ещё оценивает агент или ждёт преподавателя, — не «ноль»: в темы и трудные вопросы не идёт
         $answers = $answers->filter(fn ($a) => $a->is_final || ($questions[$a->question_id]->type ?? null) !== 'open')->values();
@@ -159,9 +177,10 @@ class AnalyticsService
 
         // Группы: средний процент лучших попыток; группа берётся на момент сдачи
         $groupNames = Group::where('course_id', $courseId)->pluck('name', 'id');
-        $groups = $best->groupBy(fn ($a) => $a->group_id ?? 0)->map(fn ($list, $gid) => [
+        $bestByGroup = $best->groupBy(fn ($a) => $a->group_id ?? 0);
+        $groups = $submitted->groupBy(fn ($a) => $a->group_id ?? 0)->map(fn ($list, $gid) => [
             'name' => $gid ? ($groupNames[$gid] ?? 'Удалённая группа') : 'Без группы',
-            'avg' => (int) round($list->avg('percent')),
+            'avg' => $bestByGroup->has($gid) ? (int) round($bestByGroup[$gid]->avg(fn ($a) => $a->adaptive_score ?? $a->percent)) : null,
             'students' => $list->pluck('user_id')->unique()->count(),
             'works' => $list->count(),
         ])->sortBy('name')->values()->all();
@@ -170,30 +189,31 @@ class AnalyticsService
             ->where('reviews.status', 'pending')->whereIn('attempts.test_id', $tests->pluck('id'))
             ->groupBy('attempts.test_id')->selectRaw('attempts.test_id, count(*) as n')->pluck('n', 'test_id');
         $byTest = $best->groupBy('test_id');
+        $submittedCounts = $submitted->countBy('test_id');
         $lastSubmitted = Attempt::whereIn('test_id', $tests->pluck('id'))->where('status', '!=', 'in_progress')
             ->groupBy('test_id')->selectRaw('test_id, max(submitted_at) as last')->pluck('last', 'test_id');
         $studentsByGroup = User::where('role', User::ROLE_STUDENT)->selectRaw('group_id, count(*) as n')->groupBy('group_id')->pluck('n', 'group_id');
         $allStudents = (int) $studentsByGroup->sum();
 
         return [
-            'avg' => $best->count() ? (int) round($best->avg('percent')) : null,
-            'works' => $best->count(),
-            'students' => $best->pluck('user_id')->unique()->count(),
+            'avg' => $best->count() ? (int) round($best->avg(fn ($a) => $a->adaptive_score ?? $a->percent)) : null,
+            'works' => $submitted->count(),
+            'students' => $submitted->pluck('user_id')->unique()->count(),
             'studentsTotal' => $allStudents,
             'pending' => (int) $pending->sum(),
             'topics' => $topics,
             'groups' => $groups,
             'problems' => $problems,
-            'tests' => $tests->map(function (Test $t) use ($byTest, $pending, $lastSubmitted, $studentsByGroup, $allStudents) {
+            'tests' => $tests->map(function (Test $t) use ($byTest, $submittedCounts, $pending, $lastSubmitted, $studentsByGroup, $allStudents) {
                 $list = $byTest->get($t->id, collect());
                 $last = isset($lastSubmitted[$t->id]) ? \Carbon\Carbon::parse($lastSubmitted[$t->id]) : null;
                 $participants = $t->forAll() ? $allStudents : (int) $t->groups->sum(fn ($g) => $studentsByGroup[$g->id] ?? 0);
 
                 return [
                     'id' => $t->code, 'title' => $t->title, 'status' => $t->status,
-                    'avg' => $list->count() ? (int) round($list->avg('percent')) : null,
-                    'submitted' => $list->count(),
-                    'participants' => $t->status === 'training' ? null : max($participants, $list->count()),
+                    'avg' => $list->count() ? (int) round($list->avg(fn ($a) => $a->adaptive_score ?? $a->percent)) : null,
+                    'submitted' => $submittedCounts->get($t->id, 0),
+                    'participants' => $t->status === 'training' ? null : max($participants, $submittedCounts->get($t->id, 0)),
                     'pending' => (int) ($pending[$t->id] ?? 0),
                     'last' => $last?->translatedFormat('j F'),
                     'lastTs' => $last?->getTimestamp() ?? 0,

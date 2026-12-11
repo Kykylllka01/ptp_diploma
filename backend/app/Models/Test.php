@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 class Test extends Model
 {
@@ -35,6 +37,73 @@ class Test extends Model
         return $this->status === 'running'
             && ($this->opens_at === null || $this->opens_at->isPast())
             && ($this->deadline_at === null || $this->deadline_at->isFuture());
+    }
+
+    public function isAdaptive(): bool
+    {
+        return $this->status !== 'training' && $this->graded && $this->setting('adaptive');
+    }
+
+    public function adaptiveCount(): int
+    {
+        return max(1, (int) ($this->settings['adaptive_count'] ?? 15));
+    }
+
+    public function adaptiveThreshold(): int
+    {
+        return max(1, min(99, (int) ($this->settings['adaptive_threshold'] ?? 85)));
+    }
+
+    private function levelsFor(User $student): Collection
+    {
+        return $this->attempts()->where('user_id', $student->id)->whereNotNull('adaptive_level')->orderBy('id')->get();
+    }
+
+    public function personalDeadline(User $student, ?Collection $levels = null): ?Carbon
+    {
+        $deadline = $this->deadline_at?->copy();
+        if (! $deadline || ! $this->isAdaptive()) {
+            return $deadline;
+        }
+        foreach ($levels ?? $this->levelsFor($student) as $level) {
+            if ($level->submitted_at && $level->adaptive_confirmed_at) {
+                $deadline->addSeconds(max(0, $level->adaptive_confirmed_at->timestamp - $level->submitted_at->timestamp));
+            }
+        }
+
+        return $deadline;
+    }
+
+    public function isOpenFor(User $student): bool
+    {
+        $deadline = $this->personalDeadline($student);
+
+        return $this->status === 'running' && ! $this->opens_at?->isFuture() && (! $deadline || $deadline->isFuture());
+    }
+
+    public function adaptiveState(User $student, ?Collection $levels = null): array
+    {
+        $levels ??= $this->levelsFor($student);
+        $last = $levels->sortBy('id')->last();
+        $deadline = $this->personalDeadline($student, $levels);
+        $open = $this->status === 'running' && ! $this->opens_at?->isFuture() && (! $deadline || $deadline->isFuture());
+        $state = match (true) {
+            $last?->status === 'in_progress' => 'active',
+            in_array($last?->status, ['submitted', 'grading'], true) => 'review',
+            $last && ($last->adaptive_finished_at || $last->adaptive_level === 'hard' || $last->adaptive_score === null || ! $open) => 'finished',
+            ! $open => 'unavailable',
+            ! $last => 'ready',
+            default => 'continue',
+        };
+        $next = match ($state) {
+            'ready' => 'easy',
+            'active' => $last->adaptive_level,
+            'continue' => $last->adaptive_level === 'easy' ? 'medium' : 'hard',
+            default => null,
+        };
+
+        return ['state' => $state, 'nextLevel' => $next, 'bestScore' => $levels->max('adaptive_score'),
+            'lastAttemptId' => $last?->id, 'deadline' => $deadline];
     }
 
     /** Группы-участники; используется, когда audience = groups. */
@@ -93,6 +162,12 @@ class Test extends Model
         if ($this->status === 'training') {
             return true;
         }
+        if ($this->isAdaptive()) {
+            $state = $this->adaptiveState($student);
+
+            return $state['state'] === 'finished'
+                || ($state['state'] === 'unavailable' && ($this->status === 'closed' || $this->deadline_at?->isPast()));
+        }
         $mine = $this->attempts()->where('user_id', $student->id);
         $hasCounts = (int) $this->getAttribute('review_student_id') === (int) $student->id;
         if ($hasCounts ? $this->getAttribute('review_in_progress') : (clone $mine)->where('status', 'in_progress')->exists()) {
@@ -144,7 +219,7 @@ class Test extends Model
         return $this->setting('auto_grade', true);
     }
 
-    /** Тест «с банком вопросов»: каждому студенту N случайных вопросов из банка теста. */
+    /** Тест «с банком вопросов»: каждому студенту N вопросов из банка теста. */
     public function bankSize(): ?int
     {
         $n = $this->settings['bank_size'] ?? null;
@@ -175,6 +250,9 @@ class Test extends Model
     /** Сколько вопросов в одном варианте: сколько набралось по матрице при сборке теста, иначе сумма матрицы. */
     public function variantSize(): int
     {
+        if ($this->isAdaptive()) {
+            return $this->adaptiveCount();
+        }
         // Сколько вопросов Экзаменатор набрал по матрице при сборке: в банке могло не хватить на какие-то клетки
         if ($this->bankSize() !== null) {
             return $this->bankSize();
@@ -219,6 +297,9 @@ class Test extends Model
         if (($w = $this->weight()) !== null) {
             return $w;
         }
+        if ($this->isAdaptive()) {
+            return 100;
+        }
         $questions = $this->questions;
         if ($this->isIndividual() && $this->bankSize() && $questions->count() > $this->bankSize()) {
             return round((float) $questions->avg('points') * $this->bankSize(), 1);
@@ -230,6 +311,10 @@ class Test extends Model
     /** Баллы за попытку в шкале теста: процент × «Баллы за тест» или набранные баллы вопросов. */
     public function pointsFor(Attempt $attempt): float
     {
+        if ($attempt->adaptive_level !== null) {
+            return round(($attempt->adaptive_score ?? 0) * ($this->weight() ?? 100) / 100, 1);
+        }
+
         return $this->weight() !== null ? (float) $this->points($attempt->exactPercent()) : round((float) $attempt->score, 1);
     }
 

@@ -10,6 +10,7 @@ use App\Models\Group;
 use App\Models\Material;
 use App\Models\Question;
 use App\Models\Test;
+use App\Services\AdaptiveQuestionBank;
 use App\Services\GenerationPipeline;
 use App\Services\UiData;
 use App\Support\CurrentUser;
@@ -29,6 +30,21 @@ use Throwable;
  */
 class TestBankController extends Controller
 {
+    private const ADAPTIVE_RULES = [
+        'adaptive' => 'sometimes|boolean',
+        'adaptive_count' => 'sometimes|integer|min:1|max:500',
+        'adaptive_threshold' => 'sometimes|integer|min:1|max:99',
+    ];
+
+    private function adaptiveDefaults(array $data): array
+    {
+        return [
+            'adaptive' => (bool) ($data['adaptive'] ?? false),
+            'adaptive_count' => (int) ($data['adaptive_count'] ?? 15),
+            'adaptive_threshold' => (int) ($data['adaptive_threshold'] ?? 85),
+        ];
+    }
+
     public function __construct(private UiData $ui)
     {
     }
@@ -36,7 +52,7 @@ class TestBankController extends Controller
     /** Новый тест-черновик: название и вид (классический или с банком вопросов). */
     public function create(Request $request)
     {
-        $data = $request->validate([
+        $data = $request->validate(self::ADAPTIVE_RULES + [
             'title' => 'required|string|max:255',
             'format' => ['required', Rule::in(['classic', 'bank'])],
         ], ['title.required' => 'Назовите тест']);
@@ -53,7 +69,7 @@ class TestBankController extends Controller
             'minutes' => 40,
             'attempts_allowed' => 1,
             'graded' => true,
-            'settings' => [
+            'settings' => $this->adaptiveDefaults($data) + [
                 'shuffle' => true,
                 // Студент видит свои ответы и баллы, правильные ответы — никогда
                 'review' => 'answers',
@@ -73,6 +89,7 @@ class TestBankController extends Controller
     public function createWithAi(Request $request)
     {
         $data = $this->validateGeneration($request, true);
+        $adaptive = $this->adaptiveDefaults($request->validate(self::ADAPTIVE_RULES));
         $test = Test::create([
             'code' => 't'.Str::lower(Str::random(6)),
             'course_id' => CurrentUser::course()->id,
@@ -85,7 +102,7 @@ class TestBankController extends Controller
             'attempts_allowed' => 1,
             'graded' => true,
             'about' => $data['notes'] ?? null,
-            'settings' => ['shuffle' => true, 'review' => 'answers', 'show_review' => true, 'auto_grade' => true,
+            'settings' => $adaptive + ['shuffle' => true, 'review' => 'answers', 'show_review' => true, 'auto_grade' => true,
                 'individual' => false, 'bank_size' => null, 'proctoring' => false, 'weight' => null],
         ]);
         $run = $this->startRun($test, $data);
@@ -224,7 +241,12 @@ class TestBankController extends Controller
             return response()->json(['message' => 'В открытом тесте должен остаться хотя бы один вопрос'], 422);
         }
         DB::transaction(function () use ($test, $questions) {
+            $test = Test::lockForUpdate()->findOrFail($test->id);
+            $this->notStarted($test);
             $test->questions()->detach($questions->pluck('id'));
+            if ($test->status === 'running' && ($problem = AdaptiveQuestionBank::shortage($test, $test->settings ?? [], true))) {
+                abort(422, $problem['text']);
+            }
             foreach ($questions as $q) {
                 if (! $q->tests()->exists() && ! Answer::where('question_id', $q->id)->exists()) {
                     $q->delete();
@@ -271,7 +293,7 @@ class TestBankController extends Controller
     public function settings(Request $request, Test $test)
     {
         $this->author($test);
-        $data = $request->validate([
+        $data = $request->validate(self::ADAPTIVE_RULES + [
             'title' => 'sometimes|string|min:1|max:255',
             'opens_at' => 'sometimes|nullable|date',
             'deadline_at' => 'sometimes|nullable|date',
@@ -291,19 +313,38 @@ class TestBankController extends Controller
                     ->orWhereIn('id', $test->groups()->pluck('student_groups.id')))],
         ], ['title.min' => 'Название не может быть пустым']);
 
-        $started = $test->attempts()->exists();
-        if ($started && (array_key_exists('shuffle', $data) || array_key_exists('individual', $data) || array_key_exists('bank_size', $data))) {
-            return response()->json(['message' => 'Тест уже проходили — порядок и состав вопросов менять нельзя'], 409);
-        }
-        $opens = array_key_exists('opens_at', $data) ? ($data['opens_at'] ? Carbon::parse($data['opens_at']) : null) : $test->opens_at;
-        $deadline = array_key_exists('deadline_at', $data) ? ($data['deadline_at'] ? Carbon::parse($data['deadline_at']) : null) : $test->deadline_at;
-        if ($opens && $deadline && $deadline->lte($opens)) {
-            return response()->json(['message' => 'Тест должен закрываться позже, чем открывается'], 422);
-        }
-
-        DB::transaction(function () use ($test, $data, $opens, $deadline) {
+        DB::transaction(function () use ($test, $data) {
             $test = Test::lockForUpdate()->findOrFail($test->id);
+            $opens = array_key_exists('opens_at', $data) ? ($data['opens_at'] ? Carbon::parse($data['opens_at']) : null) : $test->opens_at;
+            $deadline = array_key_exists('deadline_at', $data) ? ($data['deadline_at'] ? Carbon::parse($data['deadline_at']) : null) : $test->deadline_at;
+            if ($opens && $deadline && $deadline->lte($opens)) {
+                abort(422, 'Тест должен закрываться позже, чем открывается');
+            }
             $settings = $test->settings ?? [];
+            $adaptive = (bool) ($data['adaptive'] ?? $settings['adaptive'] ?? false);
+            $locked = ['shuffle', 'individual', 'bank_size', ...array_keys(self::ADAPTIVE_RULES)];
+            if ($adaptive) {
+                $locked[] = 'minutes';
+            }
+            if (array_intersect($locked, array_keys($data)) && $test->attempts()->exists()) {
+                abort(409, 'Тест уже проходили — правила и состав варианта менять нельзя');
+            }
+            if ($adaptive && ($data['training'] ?? ! $test->graded)) {
+                abort(422, 'Адаптивная сложность доступна только в оцениваемом тесте');
+            }
+            foreach (['adaptive_count', 'adaptive_threshold'] as $key) {
+                if (array_key_exists($key, $data)) {
+                    $settings[$key] = (int) $data[$key];
+                }
+            }
+            if (array_key_exists('adaptive', $data)) {
+                $settings['adaptive'] = $adaptive;
+            }
+            if ($adaptive && $test->status === 'running' && array_intersect(['adaptive', 'adaptive_count'], array_keys($data))) {
+                if ($problem = AdaptiveQuestionBank::shortage($test, $settings, true)) {
+                    abort(422, $problem['text']);
+                }
+            }
             foreach (['shuffle', 'individual', 'auto_grade', 'proctoring'] as $key) {
                 if (array_key_exists($key, $data)) {
                     $settings[$key] = (bool) $data[$key];
@@ -352,8 +393,16 @@ class TestBankController extends Controller
     public function publish(Request $request, Test $test)
     {
         $this->author($test);
+        return DB::transaction(function () use ($request, $test) {
+            $test = Test::lockForUpdate()->findOrFail($test->id);
+            return $this->publishChecked($test, $request->boolean('check'));
+        });
+    }
+
+    private function publishChecked(Test $test, bool $check): array
+    {
         $problems = $this->problems($test);
-        if ($request->boolean('check') || collect($problems)->contains('level', 'red')) {
+        if ($check || collect($problems)->contains('level', 'red')) {
             return ['problems' => $problems, 'published' => false];
         }
         foreach ($test->questions()->where('status', 'pending')->get() as $q) {
@@ -373,14 +422,25 @@ class TestBankController extends Controller
     {
         $this->author($test);
         $data = $request->validate(['status' => ['required', Rule::in(['closed', 'running', 'draft'])]]);
-        if ($data['status'] === 'draft' && $test->attempts()->exists()) {
+        return DB::transaction(function () use ($test, $data) {
+            $test = Test::lockForUpdate()->findOrFail($test->id);
+            return $this->changeStatus($test, $data['status']);
+        });
+    }
+
+    private function changeStatus(Test $test, string $status)
+    {
+        if ($status === 'draft' && $test->attempts()->exists()) {
             return response()->json(['message' => 'Тест уже проходили — вернуть его в черновики нельзя'], 409);
         }
-        if ($data['status'] === 'running' && ($problem = $this->questionContentProblem($test))) {
+        if ($status === 'running' && ($problem = $this->questionContentProblem($test))) {
             return response()->json(['message' => $problem['title']], 422);
         }
-        $update = ['status' => $data['status']];
-        if ($data['status'] === 'running' && $test->deadline_at?->isPast()) {
+        if ($status === 'running' && ($problem = AdaptiveQuestionBank::shortage($test, $test->settings ?? [], true))) {
+            return response()->json(['message' => $problem['text']], 422);
+        }
+        $update = ['status' => $status];
+        if ($status === 'running' && $test->deadline_at?->isPast()) {
             $update['deadline_at'] = now()->addWeek()->setTime(23, 59);
         }
         $test->update($update);
@@ -454,7 +514,10 @@ class TestBankController extends Controller
         if ($test->deadline_at && $test->deadline_at->isPast()) {
             $out[] = ['level' => 'red', 'code' => 'dates', 'title' => 'Срок уже прошёл', 'text' => 'Перенесите дату закрытия'];
         }
-        if ($test->isIndividual() && $test->bankSize() && $count > 0 && $count < $test->bankSize()) {
+        if ($problem = AdaptiveQuestionBank::shortage($test, $test->settings ?? [])) {
+            $out[] = $problem;
+        }
+        if (! $test->setting('adaptive') && $test->isIndividual() && $test->bankSize() && $count > 0 && $count < $test->bankSize()) {
             $out[] = ['level' => 'amber', 'code' => 'bank', 'title' => 'В банке меньше вопросов, чем в варианте',
                 'text' => 'Каждый получит все '.$count.' вместо '.$test->bankSize()];
         }
@@ -474,7 +537,7 @@ class TestBankController extends Controller
 
     private function questionContentProblem(Test $test): ?array
     {
-        $texts = $test->questions()->pluck('questions.text');
+        $texts = $test->questions()->when($test->setting('adaptive'), fn ($q) => $q->where('status', '!=', 'rejected'))->pluck('questions.text');
         if ($texts->isEmpty()) {
             return ['level' => 'red', 'code' => 'questions', 'title' => 'В банке нет вопросов', 'text' => 'Студенту нечего проходить'];
         }

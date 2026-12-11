@@ -30,31 +30,34 @@ class AttemptService
      *
      * @return int[]|null id вопросов в порядке показа; null — вопросы теста целиком
      */
-    public function variant(Test $test): ?array
+    public function variant(Test $test, bool $useHistory = false): ?array
     {
         if (! $test->isIndividual()) {
             return null;
         }
-        // Тест «с банком вопросов»: N случайных вопросов из банка теста, поровну по сложности, насколько хватает
+        // Тест «с банком вопросов»: N заданий из банка, поровну по сложности, насколько хватает.
         if ($n = $test->bankSize()) {
             $pool = $test->questions;
             if ($pool->count() <= $n) {
                 return null;
             }
-            $picked = collect();
-            $byLevel = $pool->groupBy('difficulty')->map(fn ($g) => $g->shuffle()->values());
-            while ($picked->count() < $n) {
-                foreach ($byLevel as $level => $list) {
-                    if ($picked->count() < $n && $list->isNotEmpty()) {
-                        $picked->push($list->shift());
-                        $byLevel[$level] = $list;
+            $buckets = $pool->groupBy('difficulty')->values()
+                ->map(fn ($questions) => ['ids' => $questions->modelKeys(), 'count' => 0])->all();
+            $left = $n;
+            while ($left > 0) {
+                foreach ($buckets as $index => $bucket) {
+                    if ($left > 0 && $bucket['count'] < count($bucket['ids'])) {
+                        $buckets[$index]['count']++;
+                        $left--;
                     }
                 }
             }
-            // Порядок банка: перемешивание включается отдельной настройкой при показе
-            $order = $pool->pluck('id')->flip();
+            $issued = $useHistory ? $test->attempts()->whereNull('adaptive_level')->whereNotNull('question_ids')
+                ->cursor()->pluck('question_ids') : [];
+            $picked = QuestionVariant::select($buckets, $issued);
 
-            return $picked->sortBy(fn ($q) => $order[$q->id])->pluck('id')->values()->all();
+            // Порядок банка сохраняется до перемешивания в интерфейсе прохождения.
+            return array_values(array_intersect($pool->modelKeys(), $picked));
         }
         $ids = $this->examiner->assemble($test->questions, $test->settings['matrix'] ?? [], $test->settings['topics'] ?? [])
             ->pluck('id')->values()->all();
@@ -67,24 +70,101 @@ class AttemptService
         return $test->attempts()->where('user_id', $user->id)->latest('id')->first();
     }
 
-    public function start(Test $test, User $user): Attempt
+    public function start(Test $test, User $user, ?string $level = null): Attempt
     {
+        if ($test->isAdaptive()) {
+            return $this->startLevel($test, $user, $level);
+        }
         // Двойной клик или предзагрузка страницы не должны создать две попытки и съесть пересдачу
         return Cache::lock('attempt-start:'.$test->id.':'.$user->id, 10)->block(5, function () use ($test, $user) {
-            $attempt = $this->current($test, $user);
-            if ($attempt && ! $attempt->isSubmitted()) {
-                return $attempt;
+            if ($test->isIndividual() && $test->bankSize() && $test->setting('shuffle', true)) {
+                return DB::transaction(function () use ($test, $user) {
+                    $test = $this->lockTest($test);
+                    abort_if($test->isAdaptive(), 409, 'Параметры теста изменились. Откройте тест заново.');
+
+                    return $this->startOrdinary($test, $user, $test->setting('shuffle', true));
+                }, 3);
+            }
+
+            return $this->startOrdinary($test, $user);
+        });
+    }
+
+    private function startOrdinary(Test $test, User $student, bool $useHistory = false): Attempt
+    {
+        $attempt = $this->current($test, $student);
+        if ($attempt && ! $attempt->isSubmitted()) {
+            return $attempt;
+        }
+
+        return $test->attempts()->create([
+            'user_id' => $student->id,
+            'group_id' => $student->group_id,
+            'status' => 'in_progress',
+            'flags' => [],
+            'question_ids' => $this->variant($test, $useHistory),
+            'started_at' => now(),
+        ]);
+    }
+
+    private function lockTest(Test $test): Test
+    {
+        if (DB::getDriverName() === 'sqlite') {
+            // SQLite не поддерживает FOR UPDATE. Получаем право записи до чтения истории.
+            DB::table('tests')->where('id', $test->id)->update(['settings' => DB::raw('settings')]);
+        }
+
+        return Test::whereKey($test->id)->lockForUpdate()->firstOrFail();
+    }
+
+    private function startLevel(Test $test, User $student, ?string $requested): Attempt
+    {
+        return DB::transaction(function () use ($test, $student, $requested) {
+            // Согласовать выдачу со стартами других студентов и изменением банка.
+            $test = $this->lockTest($test);
+            abort_unless($test->isAdaptive(), 409, 'Параметры теста изменились. Откройте тест заново.');
+            // Сериализует и самый первый старт, когда ещё нечего блокировать в attempts.
+            User::whereKey($student->id)->lockForUpdate()->firstOrFail();
+            $levels = $test->attempts()->where('user_id', $student->id)->whereNotNull('adaptive_level')->orderBy('id')->get();
+            $state = $test->adaptiveState($student, $levels);
+            abort_unless($test->status === 'running' && ! $test->opens_at?->isFuture()
+                && (! $state['deadline'] || $state['deadline']->isFuture()), 403, 'Тест сейчас недоступен');
+            if ($existing = $levels->firstWhere('adaptive_level', $requested ?? 'easy')) {
+                return $existing;
+            }
+            // Только явный выбор следующего уровня может открыть новую попытку.
+            $level = $requested ?? 'easy';
+            abort_unless(in_array($state['state'], ['ready', 'continue'], true) && $state['nextLevel'] === $level,
+                409, 'Этот уровень сейчас недоступен');
+            $rules = $levels->first()?->adaptive_rules ?? ['count' => $test->adaptiveCount(),
+                'threshold' => $test->adaptiveThreshold(), 'minutes' => (int) $test->minutes];
+            $pool = $test->questions()->where('difficulty', $level)->where('status', 'approved')->get();
+            abort_if($pool->count() < $rules['count'], 409, 'В тесте недостаточно вопросов для этого уровня. Обратитесь к преподавателю.');
+            $issued = $test->attempts()->where('adaptive_level', $level)->whereNotNull('question_ids')
+                ->cursor()->pluck('question_ids');
+            $ids = QuestionVariant::select([['ids' => $pool->modelKeys(), 'count' => $rules['count']]], $issued);
+            if (! $test->setting('shuffle')) {
+                $ids = $pool->whereIn('id', $ids)->sortBy(fn ($question) => $question->pivot->position)->modelKeys();
             }
 
             return $test->attempts()->create([
-                'user_id' => $user->id,
-                'group_id' => $user->group_id,
-                'status' => 'in_progress',
-                'flags' => [],
-                'question_ids' => $this->variant($test),
-                'started_at' => now(),
+                'user_id' => $student->id, 'group_id' => $student->group_id, 'status' => 'in_progress',
+                'adaptive_level' => $level, 'adaptive_rules' => $rules, 'flags' => [],
+                'question_ids' => $ids, 'started_at' => now(),
             ]);
-        });
+        }, 3);
+    }
+
+    public function finishAdaptive(Attempt $attempt): void
+    {
+        DB::transaction(function () use ($attempt) {
+            User::whereKey($attempt->user_id)->lockForUpdate()->firstOrFail();
+            $last = $attempt->test->attempts()->where('user_id', $attempt->user_id)->latest('id')->firstOrFail();
+            abort_unless($last->is($attempt) && $last->adaptive_level && $last->status === 'confirmed', 409, 'Завершить тест сейчас нельзя');
+            if (! $last->adaptive_finished_at) {
+                $last->update(['adaptive_finished_at' => now()]);
+            }
+        }, 3);
     }
 
     /**
@@ -130,7 +210,8 @@ class AttemptService
 
         DB::transaction(function () use ($attempt, $answers, $flags, $current, $questions) {
             // Автосохранение, пришедшее после сдачи, не должно переписать уже оценённые ответы
-            if (Attempt::whereKey($attempt->id)->lockForUpdate()->value('status') !== 'in_progress') {
+            $locked = Attempt::whereKey($attempt->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== 'in_progress' || ($locked->adaptive_level && ($locked->submitted_at || $locked->isOverdue()))) {
                 return;
             }
             // Клиент каждый раз присылает все ответы: пишем одним запросом только изменившиеся.
@@ -165,8 +246,12 @@ class AttemptService
     public function submit(Attempt $attempt): Attempt
     {
         // Двойная отправка: вторая ждёт первую и видит уже сданную попытку — без повторной оценки
+        $claim = ['status' => 'grading'];
+        if ($attempt->adaptive_level) {
+            $claim['submitted_at'] = $attempt->submitted_at ?? now();
+        }
         $claimed = DB::transaction(fn () => Attempt::whereKey($attempt->id)->where('status', 'in_progress')
-            ->update(['status' => 'grading']) === 1);
+            ->update($claim) === 1);
         if (! $claimed) {
             return $attempt->fresh();
         }
@@ -174,7 +259,10 @@ class AttemptService
             return $this->grade($attempt->fresh());
         } catch (\Throwable $e) {
             // Оценка не удалась (учебная база недоступна) — попытку можно сдать снова
-            Attempt::whereKey($attempt->id)->where('status', 'grading')->update(['status' => 'in_progress']);
+            Attempt::whereKey($attempt->id)->where('status', 'grading')->update([
+                'status' => 'in_progress',
+                'submitted_at' => null,
+            ]);
             throw $e;
         }
     }
@@ -220,7 +308,7 @@ class AttemptService
                 }
             }
 
-            $attempt->update(['status' => 'submitted', 'submitted_at' => now()]);
+            $attempt->update(['status' => 'submitted', 'submitted_at' => $attempt->submitted_at ?? now()]);
             $this->recalculate($attempt);
         });
 
@@ -277,13 +365,33 @@ class AttemptService
 
     public function recalculate(Attempt $attempt): void
     {
+        if ($attempt->adaptive_level !== null) {
+            DB::transaction(function () use ($attempt) {
+                $locked = Attempt::whereKey($attempt->id)->lockForUpdate()->firstOrFail();
+                if ($locked->status === 'submitted' || $locked->status === 'confirmed') {
+                    $this->updateTotals($locked);
+                }
+            }, 3);
+
+            return;
+        }
+        $this->updateTotals($attempt);
+    }
+
+    private function updateTotals(Attempt $attempt): void
+    {
         $answers = $attempt->answers()->get();
         $questions = $attempt->questionList();
         $max = (float) $questions->sum('points');
         $score = (float) $answers->sum('score');
         $allFinal = $answers->count() >= $questions->count() && $answers->every('is_final');
 
-        $attempt->update([
+        $adaptive = [];
+        if ($allFinal && $attempt->adaptive_level) {
+            $adaptive = ['adaptive_score' => $attempt->levelScore($score, $max),
+                'adaptive_confirmed_at' => $attempt->adaptive_confirmed_at ?? now()];
+        }
+        $attempt->update($adaptive + [
             'score' => $score,
             'max_score' => $max,
             'percent' => $max > 0 ? (int) round($score / $max * 100) : 0,

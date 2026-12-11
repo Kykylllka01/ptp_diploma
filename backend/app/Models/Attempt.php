@@ -11,10 +11,14 @@ class Attempt extends Model
 {
     protected $fillable = [
         'test_id', 'user_id', 'group_id', 'status', 'flags', 'question_ids', 'current_index', 'score', 'max_score', 'percent', 'summary',
-        'started_at', 'submitted_at',
+        'started_at', 'submitted_at', 'adaptive_level', 'adaptive_rules', 'adaptive_score', 'adaptive_confirmed_at', 'adaptive_finished_at',
     ];
 
     protected $casts = [
+        'adaptive_rules' => 'array',
+        'adaptive_score' => 'integer',
+        'adaptive_confirmed_at' => 'datetime',
+        'adaptive_finished_at' => 'datetime',
         'flags' => 'array',
         'question_ids' => 'array',
         'summary' => 'array',
@@ -70,8 +74,9 @@ class Attempt extends Model
     public function endsAt(): ?\Illuminate\Support\Carbon
     {
         $test = $this->test;
-        $byTime = (int) $test->minutes > 0 && $this->started_at ? $this->started_at->copy()->addMinutes((int) $test->minutes) : null;
-        $deadline = $test->deadline_at?->copy();
+        $minutes = (int) ($this->adaptive_rules['minutes'] ?? $test->minutes);
+        $byTime = $minutes > 0 && $this->started_at ? $this->started_at->copy()->addMinutes($minutes) : null;
+        $deadline = $this->adaptive_level ? $test->personalDeadline($this->user) : $test->deadline_at?->copy();
 
         return $byTime && $deadline ? ($deadline->lt($byTime) ? $deadline : $byTime) : ($byTime ?? $deadline);
     }
@@ -83,6 +88,9 @@ class Attempt extends Model
     public function isOverdue(): bool
     {
         $test = $this->test;
+        if ($this->adaptive_level) {
+            return $test->status !== 'running' || ($this->endsAt()?->lte(now()) ?? false);
+        }
         $minutes = (int) $test->minutes;
 
         return $test->status !== 'running'
@@ -109,6 +117,23 @@ class Attempt extends Model
     public function exactPercent(): float
     {
         return $this->max_score > 0 ? (float) $this->score / (float) $this->max_score * 100 : (float) $this->percent;
+    }
+
+    /** Расчёт в сотых долях балла, чтобы 84,6% не округлились до проходных 85%. */
+    public function levelScore(float $score, float $max): ?int
+    {
+        $earned = (int) round($score * 100);
+        $possible = (int) round($max * 100);
+        $threshold = $this->adaptive_rules['threshold'];
+        $above = $earned * 100 - $threshold * $possible;
+        if ($possible <= 0 || $above < 0) {
+            return null;
+        }
+        [$low, $high] = match ($this->adaptive_level) {
+            'easy' => [61, 75], 'medium' => [76, 90], 'hard' => [91, 100],
+        };
+
+        return min($high, $low + (int) round($above * ($high - $low) / ($possible * (100 - $threshold))));
     }
 
     public function mistakePracticeQuestions(User $student, array $protectedIds): Collection

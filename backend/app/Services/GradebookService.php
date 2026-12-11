@@ -19,7 +19,7 @@ class GradebookService
     public function forTest(Test $test): array
     {
         $test->loadMissing('groups');
-        $attempts = $test->attempts()->with('group')->withCount('proctorEvents')->whereIn('status', ['in_progress', 'submitted', 'confirmed'])->get()->groupBy('user_id');
+        $attempts = $test->attempts()->with('group')->withCount('proctorEvents')->whereIn('status', ['in_progress', 'grading', 'submitted', 'confirmed'])->get()->groupBy('user_id');
         // Назначенные студенты плюс те, кто сдавал и потом перешёл в другую группу
         $students = $test->participants()->with('group')->get()
             ->merge(User::with('group')->whereIn('id', $attempts->keys())->get())
@@ -32,12 +32,13 @@ class GradebookService
             'testId' => $test->code,
             'title' => $test->title,
             'weight' => $test->weight(),
-            'transferred' => $test->settings['transferred'] ?? [],
+            'transferred' => JournalTransfer::currentMarks($test),
             'proctoring' => $test->isProctored(),
             'students' => $rows->all(),
             'counts' => [
                 'total' => $rows->count(),
                 'final' => $rows->where('status', 'final')->count(),
+                'failed' => $rows->where('status', 'failed')->count(),
                 'pending' => $rows->where('status', 'pending')->count(),
                 'none' => $rows->whereIn('status', ['none', 'in_progress'])->count(),
                 'proctor' => $rows->where('violations', '>', 0)->count(),
@@ -57,7 +58,7 @@ class GradebookService
                 ->orWhereHas('groups', fn ($g) => $g->where('student_groups.id', $group?->id ?? 0)))
             ->orderBy('id')->get();
         $attempts = Attempt::with('group')->withCount('proctorEvents')->whereIn('test_id', $tests->pluck('id'))->whereIn('user_id', $students->pluck('id'))
-            ->whereIn('status', ['in_progress', 'submitted', 'confirmed'])->get()->groupBy(fn ($a) => $a->test_id.':'.$a->user_id);
+            ->whereIn('status', ['in_progress', 'grading', 'submitted', 'confirmed'])->get()->groupBy(fn ($a) => $a->test_id.':'.$a->user_id);
 
         $key = (string) ($group?->id ?? 0);
 
@@ -68,14 +69,14 @@ class GradebookService
                 'title' => $t->title,
                 'weight' => $t->weight(),
                 'status' => $t->status,
-                'transferred' => $t->settings['transferred'][$key] ?? null,
+                'transferred' => JournalTransfer::currentMarks($t)[$key] ?? null,
             ])->all(),
             'students' => $students->map(function (User $u) use ($tests, $attempts) {
                 $cells = [];
                 $total = 0.0;
                 foreach ($tests as $t) {
                     $r = $this->row($t, $u, $attempts->get($t->id.':'.$u->id, collect()));
-                    $cells[$t->code] = array_intersect_key($r, array_flip(['status', 'percent', 'points', 'attemptId', 'attempts', 'violations']));
+                    $cells[$t->code] = array_intersect_key($r, array_flip(['status', 'percent', 'points', 'adaptiveScore', 'attemptId', 'attempts', 'violations']));
                     $total += $r['points'] ?? 0;
                 }
 
@@ -86,6 +87,10 @@ class GradebookService
 
     private function row(Test $test, User $u, Collection $own): array
     {
+        $adaptive = $test->isAdaptive() ? AdaptiveGrade::cell($own) : null;
+        if (! $test->isAdaptive()) {
+            $own = $own->where('status', '!=', 'grading');
+        }
         $done = $own->filter(fn (Attempt $a) => $a->isSubmitted());
         $best = $done->sortByDesc(fn ($a) => [(float) $a->percent, $a->id])->first();
         $status = match (true) {
@@ -93,6 +98,11 @@ class GradebookService
             $own->isNotEmpty() => 'in_progress',
             default => 'none',
         };
+
+        if ($adaptive) {
+            $best = $adaptive['attempt'];
+            $status = $adaptive['status'];
+        }
 
         return [
             'id' => $u->id,
@@ -102,10 +112,13 @@ class GradebookService
             'status' => $status,
             'attempts' => $done->count(),
             'attemptId' => $best?->id,
-            'percent' => $best ? (int) $best->percent : null,
+            'percent' => $adaptive['percent'] ?? ($best ? (int) $best->percent : null),
+            'adaptiveScore' => $adaptive['score'] ?? null,
             'score' => $best ? (float) $best->score : null,
             'max' => $best ? (float) $best->max_score : null,
-            'points' => $best ? $test->points($best->exactPercent()) : null,
+            'points' => $adaptive
+                ? (isset($adaptive['score']) ? ($test->points($adaptive['score']) ?? $adaptive['score']) : null)
+                : ($best ? $test->points($best->exactPercent()) : null),
             'minutes' => $best?->minutesSpent(),
             'submitted' => $best?->submitted_at?->format('d.m.Y H:i'),
             // Прокторинг: уходы со страницы теста во всех попытках студента

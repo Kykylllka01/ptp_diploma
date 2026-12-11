@@ -59,7 +59,8 @@
   function renderBar() {
     var n = Q.length;
     A.$('#bar').innerHTML = '<span class="grow small"><b>' + n + ' ' + A.plural(n, 'вопрос', 'вопроса', 'вопросов') + ' в банке</b> <span class="muted">· ' + A.pts(total()) + '</span></span>' +
-      (T.individual ? '<span class="small row" style="gap:8px">Каждому студенту <span class="stepper"><button type="button" data-bank="-1" aria-label="Меньше"' + (locked ? ' disabled' : '') + '>−</button><input type="number" id="bank" min="1" max="500" value="' + (T.bankSize || Math.min(10, n || 10)) + '" aria-label="Вопросов каждому студенту"' + (locked ? ' readonly' : '') + '><button type="button" data-bank="1" aria-label="Больше"' + (locked ? ' disabled' : '') + '>+</button></span> из банка</span>' : '') +
+      (T.adaptive ? '<span class="small">Адаптивная сложность · по ' + T.adaptiveCount + ' на уровень</span>' :
+      T.individual ? '<span class="small row" style="gap:8px">Каждому студенту <span class="stepper"><button type="button" data-bank="-1" aria-label="Меньше"' + (locked ? ' disabled' : '') + '>−</button><input type="number" id="bank" min="1" max="500" value="' + (T.bankSize || Math.min(10, n || 10)) + '" aria-label="Вопросов каждому студенту"' + (locked ? ' readonly' : '') + '><button type="button" data-bank="1" aria-label="Больше"' + (locked ? ' disabled' : '') + '>+</button></span> из банка</span>' : '') +
       '<a class="btn" href="' + esc(T.urls.questions) + '" data-leave>Сохранить черновик</a>' +
       '<button type="button" class="btn btn--primary btn--lg" id="done">' + ic('check', 18, 2.4) + 'Готово</button>';
   }

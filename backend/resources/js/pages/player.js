@@ -162,7 +162,7 @@
     }
 
     A.$('#prev').disabled = i === 0;
-    A.$('#next').innerHTML = i === Q.length - 1 ? (training ? 'Закончить тренировку' : 'Завершить тест') : 'Далее ' + A.ic('chev', 16, 2.2);
+    A.$('#next').innerHTML = i === Q.length - 1 ? (training ? 'Закончить тренировку' : M.attempt.level ? 'Сдать уровень' : 'Завершить тест') : 'Далее ' + A.ic('chev', 16, 2.2);
     renderNav();
   }
 
@@ -355,7 +355,7 @@
     if (submitted) return;
     var left = Q.length - answeredCount();
     if (force !== true && left) {
-      A.confirm({ title: 'Завершить тест?', text: 'Без ответа ' + left + ' ' + A.plural(left, 'вопрос', 'вопроса', 'вопросов') + '. После завершения изменить ответы будет нельзя.', ok: 'Завершить', cancel: 'Вернуться к вопросам' })
+      A.confirm({ title: M.attempt.level ? 'Сдать уровень?' : 'Завершить тест?', text: 'Без ответа ' + left + ' ' + A.plural(left, 'вопрос', 'вопроса', 'вопросов') + '. После сдачи изменить ответы будет нельзя.', ok: M.attempt.level ? 'Сдать' : 'Завершить', cancel: 'Вернуться к вопросам' })
         .then(function (yes) { if (yes) finish(true); });
       return;
     }

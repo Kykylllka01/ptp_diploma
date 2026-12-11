@@ -16,6 +16,9 @@
       <div class="chip chip--amber" style="margin-top:18px;height:32px;padding:0 14px;font-size:13px">{{ $t['closing'] }}</div>
     @endif
     <div class="eyebrow" style="text-align:left;margin-top:24px">Как проходит тест</div>
+    @if ($t['adaptive'])
+      <p class="small" style="text-align:left">Вы начнёте с лёгкого уровня. Наберите не менее {{ $t['threshold'] }}%, чтобы открыть следующий. После успешного уровня можно завершить тест с заработанным баллом.</p>
+    @endif
     <div class="choose2" style="gap:10px;margin-top:10px;text-align:left">
       <div class="crit2" style="margin:0"><span class="ticon" style="background:#E2F3EA;color:#1F6B45">✓</span><div><b>Автосохранение</b><p>Каждый ответ сохраняется сразу. Если закроете вкладку, продолжите с того же места.</p></div></div>
       <div class="crit2" style="margin:0"><span class="ticon" style="background:#E1F2FB;color:#0072BC"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4M5 4h12l-2 4 2 4H5"/></svg></span><div><b>Можно пропускать</b><p>Отметьте трудный вопрос флажком и вернитесь к нему в конце.</p></div></div>
@@ -27,7 +30,14 @@
       @endif
     </div>
     @if ($t['canStart'])
+      @if ($t['adaptive'])
+        <form method="post" action="{{ $t['startUrl'] }}" style="margin-top:24px">
+          @csrf
+          <button type="submit" class="btn btn--primary btn--lg">Начать лёгкий уровень</button>
+        </form>
+      @else
       <a class="btn btn--primary btn--lg" href="{{ $t['startUrl'] }}" style="margin-top:24px;min-width:200px;min-height:52px;font-size:16px">Начать <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+      @endif
     @else
       <p class="muted" style="margin-top:24px">{{ $t['attemptsLeft'] < 1 ? 'Попытки закончились.' : ($t['questions'] < 1 ? 'В тесте пока нет вопросов.' : 'Тест сейчас закрыт.') }}</p>
     @endif

@@ -10,6 +10,7 @@ use App\Models\Answer;
 use App\Models\Attempt;
 use App\Models\Question;
 use App\Models\Test;
+use App\Services\AdaptiveQuestionBank;
 use App\Services\FrontendData;
 use App\Services\GradingService;
 use App\Support\CurrentUser;
@@ -287,7 +288,11 @@ class QuestionController extends Controller
             default => 'Преподаватель изменил вопрос',
         };
         $question->addHistory($event);
-        $question->save();
+        if ($changesKey || $question->isDirty(['difficulty', 'status'])) {
+            AdaptiveQuestionBank::saveQuestion($question, $changesKey);
+        } else {
+            $question->save();
+        }
 
         return $this->data->question($question);
     }
@@ -309,12 +314,14 @@ class QuestionController extends Controller
         $foreign = $questions->reject(fn (Question $q) => $q->isOwnedBy($teacher))->count();
         $questions = $questions->filter(fn (Question $q) => $q->isOwnedBy($teacher));
 
-        foreach ($questions as $q) {
-            $q->status = $status;
-            $q->flag_text = $q->flag_level = null;
-            $q->addHistory($status === 'approved' ? 'Преподаватель одобрил' : 'Преподаватель отклонил');
-            $q->save();
-        }
+        DB::transaction(function () use ($questions, $status) {
+            foreach ($questions->sortBy('id') as $q) {
+                $q->status = $status;
+                $q->flag_text = $q->flag_level = null;
+                $q->addHistory($status === 'approved' ? 'Преподаватель одобрил' : 'Преподаватель отклонил');
+                AdaptiveQuestionBank::saveQuestion($q);
+            }
+        });
 
         return ['updated' => $questions->count(), 'ids' => $questions->pluck('code')->values(), 'foreign' => $foreign];
     }
@@ -348,6 +355,7 @@ class QuestionController extends Controller
         if (Answer::where('question_id', $question->id)->exists()) {
             return response()->json(['message' => 'На вопрос уже отвечали студенты — переписать его нельзя, оценки разошлись бы с ним'], 409);
         }
+        AdaptiveQuestionBank::ensureKeyEditable($question);
         $draft = $writer->rewrite($question->only($question->getFillable()), $question->critic['checks'] ?? []);
         $verdict = $critic->review($draft);
 
@@ -357,7 +365,7 @@ class QuestionController extends Controller
         $question->flag_level = $verdict['flag']['level'] ?? null;
         $question->status = 'pending';
         $question->addHistory('Составитель переписал вопрос');
-        $question->save();
+        AdaptiveQuestionBank::saveQuestion($question, changesKey: true);
 
         AgentLog::create(['agent' => 'writer', 'message' => $question->code.' переписан по запросу преподавателя']);
 

@@ -470,6 +470,39 @@ class InterfaceTwoTest extends TestCase
         $this->assertEquals(5, $test->fresh()->maxPoints());
     }
 
+    public function test_bank_shuffle_reduces_overlap_and_keeps_difficulty_quotas(): void
+    {
+        $questions = [];
+        foreach (['easy' => 2, 'medium' => 6, 'hard' => 6] as $difficulty => $size) {
+            foreach (range(1, $size) as $index) {
+                $questions[] = $this->singleQuestion($difficulty.$index, 0, ['difficulty' => $difficulty]);
+            }
+        }
+        $test = $this->ownTest('bank-shuffle', $questions, [
+            'group_name' => null, 'settings' => ['individual' => true, 'bank_size' => 7, 'shuffle' => true],
+        ]);
+        $classic = $this->ownTest('classic-shuffle', $questions, [
+            'group_name' => null, 'settings' => ['shuffle' => true],
+        ]);
+        $students = User::factory()->count(3)->create(['role' => User::ROLE_STUDENT]);
+        $variants = [];
+        foreach ($students as $student) {
+            $view = $this->actingAs($student)->get('/student/test?test=bank-shuffle')->assertOk()->viewData('appData');
+            $bankAttempt = $test->attempts()->where('user_id', $student->id)->firstOrFail();
+            $this->assertTrue($view['attempt']['shuffle']);
+            $this->assertSame(['easy' => 2, 'medium' => 3, 'hard' => 2], $bankAttempt->questionList()->pluck('difficulty')->countBy()->all());
+            $variants[] = $bankAttempt->question_ids;
+
+            $data = $this->get('/student/test?test=classic-shuffle')->assertOk()->viewData('appData');
+            $this->assertCount(14, $data['attempt']['questions']);
+            $this->assertTrue($data['attempt']['shuffle']);
+            $this->assertNull($classic->attempts()->where('user_id', $student->id)->firstOrFail()->question_ids);
+        }
+        $this->assertCount(2, array_intersect($variants[0], $variants[1]));
+        $this->assertNotSame($variants[0], $variants[2]);
+        $this->assertNotSame($variants[1], $variants[2]);
+    }
+
     public function test_proctoring_leaves_are_shown_to_teacher(): void
     {
         $test = $this->ownTest('m1', [$this->singleQuestion('Q-1')]);

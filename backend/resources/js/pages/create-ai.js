@@ -6,7 +6,7 @@
   var st = {
     title: '', notes: '', count: M.defaultCount || 10,
     types: A.recall('ai.types', ['single', 'multiple', 'match', 'open']),
-    difficulty: [], more: false, mats: [], busy: false
+    difficulty: [], adaptive: false, more: false, mats: [], busy: false
   };
   var uid = 0;
 
@@ -39,7 +39,9 @@
           '<label class="mat mat--add" id="drop" tabindex="0"><span class="plus">' + ic('plus', 18) + '</span><span>Добавить</span><small>или перетащите сюда</small>' +
             '<input type="file" id="file" accept="' + esc(M.accept) + '" multiple hidden></label></div>' +
           (M.materialUrlEnabled ? '<button type="button" class="linkbtn mt-s" id="add-link">+ ссылка на страницу</button>' : '') + '</div>' +
-        '<div class="row" style="gap:16px"><span class="small" style="font-weight:600">Сколько вопросов</span>' +
+        '<label class="row"><input type="checkbox" id="adaptive"' + (st.adaptive ? ' checked' : '') + '>Адаптивная сложность</label>' +
+        (st.adaptive ? '<p class="hint">Для трёх уровней требуется по 15 вопросов каждой сложности. После генерации вы сможете пополнить банк или изменить число заданий на уровень.</p>' : '') +
+        '<div class="row" style="gap:16px"><span class="small" style="font-weight:600">Сколько вопросов сгенерировать</span>' +
           '<span class="stepper"><button type="button" data-step="-1" aria-label="Меньше">−</button><input type="number" id="count" min="1" max="60" value="' + st.count + '" aria-label="Сколько вопросов"><button type="button" data-step="1" aria-label="Больше">+</button></span></div>' +
         '<div><button type="button" class="disclose" id="more" aria-expanded="' + st.more + '">' + ic('chev', 14, 2.4) + 'Дополнительно <span class="xsmall muted" style="font-weight:400">сложность</span></button>' +
           (st.more ? '<div class="mt"><span class="lbl2">Сложность вопросов</span><div class="pills">' + Object.keys(A.DIFF).map(function (d) {
@@ -84,6 +86,7 @@
     if (e.target.id === 'count') { st.count = Math.max(1, Math.min(60, parseInt(e.target.value, 10) || 1)); A.$('#sum').textContent = summary(); }
   });
   app.addEventListener('change', function (e) {
+    if (e.target.id === 'adaptive') { st.adaptive = e.target.checked; if (st.adaptive) { st.count = 45; st.difficulty = ['easy', 'medium', 'hard']; } refresh(); }
     if (e.target.id === 'file' && e.target.files.length) addFiles(e.target.files);
     if (e.target.id === 'count') refresh();
   });
@@ -136,7 +139,7 @@
     st.busy = true; refresh();
     A.api('POST', 'tests/ai', {
       title: st.title.trim(), notes: st.notes.trim() || null, material_ids: ids, count: st.count,
-      types: st.types, difficulty: st.difficulty
+      types: st.types, difficulty: st.difficulty, adaptive: st.adaptive
     }).then(function (r) { location.href = r.url; }).catch(function () { st.busy = false; refresh(); });
   }
 

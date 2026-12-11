@@ -83,7 +83,8 @@ class Notifications
         $withResults = $finished->isEmpty() ? collect() : Attempt::whereIn('test_id', $finished->pluck('id'))
             ->whereIn('status', ['submitted', 'confirmed'])->distinct()->pluck('test_id')->flip();
         foreach ($finished as $t) {
-            if (! empty($t->settings['transferred']) || ! $withResults->has($t->id)) {
+            $dates = $t->settings['transferred'] ?? [];
+            if (($dates && count(JournalTransfer::currentMarks($t)) === count($dates)) || ! $withResults->has($t->id)) {
                 continue;
             }
             $items[] = [

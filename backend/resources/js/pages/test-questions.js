@@ -81,7 +81,8 @@
         (pending ? '<button type="button" class="btn btn--ghost btn--sm" data-approve>' + ic('check', 16, 2.4) + 'Одобрить все (' + pending + ')</button>' : '') +
         (locked ? '' : '<a class="btn" href="' + esc(T.urls.edit) + '">Изменить</a><button type="button" class="btn btn--primary" data-add>' + ic('plus', 16, 2.2) + 'Добавить</button>') + '</div></div>' +
       banner() +
-      (T.individual && T.bankSize ? '<div class="note note--info" style="margin-bottom:12px">' + A.icons.info + '<span>Каждый студент получит ' + T.bankSize + ' ' + A.plural(T.bankSize, 'случайный вопрос', 'случайных вопроса', 'случайных вопросов') + ' из ' + Q.length + ' — поровну лёгких, средних и сложных.</span></div>' : '') +
+      (T.adaptive ? '<div class="note note--info" style="margin-bottom:12px">' + A.icons.info + '<span>Адаптивная сложность. Для каждого из трёх уровней требуется по ' + T.adaptiveCount + ' ' + A.plural(T.adaptiveCount, 'вопросу', 'вопроса', 'вопросов') + ' соответствующей сложности.</span></div>' :
+      T.individual && T.bankSize ? '<div class="note note--info" style="margin-bottom:12px">' + A.icons.info + '<span>Каждый студент получит ' + T.bankSize + ' ' + A.plural(T.bankSize, 'случайный вопрос', 'случайных вопроса', 'случайных вопросов') + ' из ' + Q.length + ' — поровну лёгких, средних и сложных.</span></div>' : '') +
       (locked ? '<div class="note note--warn" style="margin-bottom:12px">Тест уже проходили — вопросы можно поправить по тексту, но не добавить и не удалить.</div>' : '') +
       '<div class="glass qlist">' + (list.length ? list.map(row).join('') : '<p class="muted" style="padding:20px">Под фильтр ничего не подходит.</p>') + '</div>';
   }
@@ -372,8 +373,13 @@
     var r = A.$('[data-reset]'); if (r) r.hidden = !(f.q || f.types.length || f.diff.length);
   });
 
+  document.addEventListener('test-settings-changed', function (e) {
+    Object.assign(T, e.detail.test);
+    render();
+  });
   render();
   poll();
-  if (A.param('publish') && T.status === 'draft') A.publish(T);
-  if (A.param('q')) openCard(A.param('q'), A.param('tab'));
+  if (A.param('add')) addChooser();
+  else if (A.param('publish') && T.status === 'draft') A.publish(T);
+  else if (A.param('q')) openCard(A.param('q'), A.param('tab'));
 })();

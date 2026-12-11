@@ -23,6 +23,13 @@
 
   function cell(c, extra) {
     if (!c) return '<span class="cell"><span class="score score--none">—</span><span style="width:22px"></span></span>';
+    if (c.adaptive) {
+      var label = c.score != null ? c.score + ' из 100' : '';
+      if (c.label) label += (label ? ' · ' : '') + c.label;
+      return '<span class="cell"><a class="score score--' + c.tone + '" href="' + esc(c.url) + '">' + esc(label) + '</a>' +
+        (c.points != null ? '<small>' + esc(c.points) + ' б. в курс</small>' : '') +
+        (c.final && c.points != null ? '<button type="button" class="copyb" data-copy-text="' + esc(c.points) + '" data-copy-done="Балл скопирован" aria-label="Скопировать вклад в курс">' + ic('copy', 13) + '</button>' : '') + '</span>';
+    }
     var cls = 'score score--' + c.tone + (extra ? ' score--final' : '');
     return '<span class="cell">' + (c.url ? '<a class="' + cls + '" href="' + esc(c.url) + '" title="' + (c.final ? 'Открыть ответы' : 'Развёрнутые ответы ещё проверяются') + '">' + esc(c.points) + '</a>' : '<span class="' + cls + '">' + esc(c.points) + '</span>') +
       (c.final ? '<button type="button" class="copyb" data-copy-text="' + esc(c.points) + '" data-copy-done="Балл скопирован" aria-label="Скопировать балл">' + ic('copy', 13) + '</button>' : '<span style="width:22px" title="Балл предварительный"></span>') + '</span>';
@@ -60,7 +67,7 @@
           var sum = 0, any = false, final = true;
           var cells = ts.map(function (t) {
             var c = s.cells[t.id];
-            if (c) { sum += n(c.points); any = true; final = final && c.final; }
+            if (c) { if (c.points != null) { sum += n(c.points); any = true; } final = final && c.final; }
             return '<td>' + (gtests.indexOf(t) < 0 && !c ? '<span class="xsmall muted">не назначен</span>' : cell(c)) + '</td>';
           }).join('');
           var total = ts.length > 1 ? '<td>' + (any ? cell({ points: fmt(sum), tone: tone(maxTotal ? sum / maxTotal * 100 : 0), final: final }, final) : cell(null)) + '</td>' : '';
@@ -161,7 +168,9 @@
             var q = 'format=' + b.getAttribute('data-file') + pick.groups.map(function (g) { return '&groups[]=' + g; }).join('') + pick.tests.map(function (t) { return '&tests[]=' + encodeURIComponent(t); }).join('');
             location.href = '/api/journal/export?' + q;
           } else if (e.target.closest('#m2-done')) {
-            A.api('POST', 'journal/transferred', { groups: pick.groups, tests: pick.tests }).then(function (r) {
+            var snapshots = {};
+            ts.filter(function (t) { return t.adaptive; }).forEach(function (t) { snapshots[t.id] = t.transferSnapshots; });
+            A.api('POST', 'journal/transferred', { groups: pick.groups, tests: pick.tests, snapshots: snapshots }).then(function (r) {
               ts.forEach(function (t) { if (r.transferred[t.id]) t.transferred = r.transferred[t.id]; });
               sh.close();
               A.toast('Отмечено: баллы перенесены в Модеус');

@@ -33,15 +33,34 @@ class StudentController extends Controller
     {
         $student = CurrentUser::student();
         $test = Test::visibleTo($student)->where('course_id', CurrentUser::course()->id)->whereKey($test->id)->firstOrFail();
+        if ($test->isAdaptive()) {
+            $this->attempts->finalizeOverdue($test, $student);
+        }
         $current = $this->attempts->current($test, $student);
         if ($current && ! $current->isSubmitted()) {
             return redirect()->route('student.test', ['test' => $test->code]);
+        }
+        if ($test->isAdaptive() && $current) {
+            return redirect()->route('student.result', ['attempt' => $current->id]);
         }
 
         return view('student.start', [
             'title' => $test->title, 'active' => 'tests', 'script' => 'student-start',
             'appData' => $this->ui->studentStart($test, $student),
         ]);
+    }
+
+    public function startLevel(Test $test, string $level)
+    {
+        $student = CurrentUser::student();
+        $test = Test::visibleTo($student)->where('course_id', CurrentUser::course()->id)->whereKey($test->id)->firstOrFail();
+        abort_unless($test->isAdaptive(), 404);
+        $this->attempts->finalizeOverdue($test, $student);
+        $attempt = $this->attempts->start($test, $student, $level);
+
+        return $attempt->isSubmitted()
+            ? redirect()->route('student.result', ['attempt' => $attempt->id])
+            : redirect()->route('student.test', ['test' => $test->code]);
     }
 
     /** Прохождение теста. ?test=код — какой тест, ?mode=training — тренировка без оценки. */
@@ -76,7 +95,15 @@ class StudentController extends Controller
             $training = true;
         }
 
-        if ($training) {
+        if ($test->isAdaptive()) {
+            $attempt = $this->attempts->current($test, $student);
+            if (! $attempt) {
+                return redirect()->route('student.start', $test);
+            }
+            if ($attempt->isSubmitted()) {
+                return redirect()->route('student.result', ['attempt' => $attempt->id]);
+            }
+        } elseif ($training) {
             $attempt = null;
         } else {
             abort_unless($test->isOpenNow(), 403, 'Тест сейчас недоступен');
@@ -88,8 +115,11 @@ class StudentController extends Controller
             $attempt = $this->attempts->start($test, $student);
         }
 
+        $level = $attempt?->adaptive_level;
+        $title = $test->title.($level ? ' · '.\App\Models\Question::DIFFICULTIES[$level].' уровень' : '');
+
         return view('student.test', [
-            'title' => $test->title, 'script' => 'player', 'testTitle' => $test->title,
+            'title' => $title, 'script' => 'player', 'testTitle' => $title,
             'appData' => $base + ['mode' => $training ? 'training' : 'test'] + $this->data->attempt($test, $attempt),
         ]);
     }
@@ -116,9 +146,29 @@ class StudentController extends Controller
             return redirect()->route('student.results');
         }
 
+        $data = $this->ui->studentReview($attempt);
+        if ($attempt->adaptive_level) {
+            $test = $attempt->test;
+            $state = $test->adaptiveState($student);
+            $data['adaptive'] = [
+                'testCode' => $test->code,
+                'level' => \App\Models\Question::DIFFICULTIES[$attempt->adaptive_level],
+                'state' => $state['state'],
+                'percent' => round($attempt->exactPercent(), 2),
+                'threshold' => $attempt->adaptive_rules['threshold'] ?? $test->adaptiveThreshold(),
+                'levelScore' => $attempt->adaptive_score,
+                'bestScore' => $state['bestScore'],
+                'latest' => $attempt->id === $state['lastAttemptId'],
+                'nextLevel' => $state['nextLevel'] ? \App\Models\Question::DIFFICULTIES[$state['nextLevel']] : null,
+                'nextUrl' => $state['state'] === 'continue' ? route('student.level.start', ['test' => $test, 'level' => $state['nextLevel']]) : null,
+                'resumeUrl' => route('student.test', ['test' => $test->code]),
+                'deadline' => $state['deadline']?->format('d.m.Y H:i'),
+            ];
+        }
+
         return view('student.result', [
             'title' => 'Разбор: '.$attempt->test->title, 'active' => 'results', 'script' => 'student-review',
-            'appData' => $this->ui->studentReview($attempt),
+            'appData' => $data,
         ]);
     }
 }

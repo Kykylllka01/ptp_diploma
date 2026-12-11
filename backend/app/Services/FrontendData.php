@@ -150,12 +150,15 @@ class FrontendData
     public function attempt(Test $test, ?Attempt $attempt, ?\Illuminate\Support\Collection $questions = null): array
     {
         $answers = $attempt ? $attempt->answers()->with('question')->get()->mapWithKeys(fn ($a) => [$a->question->code => $a->value])->all() : [];
+        $minutes = (int) ($attempt?->adaptive_rules['minutes'] ?? $test->minutes);
+        $deadline = $attempt?->adaptive_level ? $test->personalDeadline($attempt->user) : $test->deadline_at;
 
         return ['attempt' => [
             'testId' => $test->code,
             'title' => $test->title,
             'attemptId' => $attempt?->id,
-            'minutes' => $test->minutes,
+            'minutes' => $minutes,
+            'level' => $attempt?->adaptive_level,
             'shuffle' => $test->setting('shuffle', true),
             // Жёсткий прокторинг: сколько уходов со страницы уже записано в этой попытке
             'proctoring' => $attempt !== null && $test->isProctored(),
@@ -164,9 +167,9 @@ class FrontendData
             // Конец попытки по часам сервера: время на попытку или срок сдачи теста, что раньше
             'endsAt' => $attempt?->endsAt()?->getTimestampMs(),
             // Время закрытия приёма по часам сервера: часовой пояс устройства студента может отличаться
-            'deadlineTime' => $test->deadline_at?->format('H:i'),
-            'cutByDeadline' => $attempt !== null && (int) $test->minutes > 0
-                && (bool) $test->deadline_at?->lt($attempt->started_at->copy()->addMinutes((int) $test->minutes)),
+            'deadlineTime' => $deadline?->format('H:i'),
+            'cutByDeadline' => $attempt !== null && $minutes > 0
+                && (bool) $deadline?->lt($attempt->started_at->copy()->addMinutes($minutes)),
             'serverNow' => now()->getTimestampMs(),
             'answers' => (object) $answers,
             'flags' => (object) array_fill_keys($attempt?->flags ?? [], true),
@@ -469,7 +472,8 @@ class FrontendData
             return $tests;
         }
         $best = Attempt::whereIn('test_id', $tests->pluck('id'))->where('status', '!=', 'in_progress')
-            ->selectRaw('test_id, user_id, max(percent) as best')->groupBy('test_id', 'user_id')->get()->groupBy('test_id');
+            ->selectRaw('test_id, user_id, max(case when adaptive_level is null then percent else adaptive_score end) as best')
+            ->groupBy('test_id', 'user_id')->get()->groupBy('test_id');
         $perGroup = User::where('role', User::ROLE_STUDENT)->selectRaw('group_id, count(*) as n')->groupBy('group_id')->pluck('n', 'group_id');
         $all = (int) $perGroup->sum();
         foreach ($tests as $t) {
@@ -486,14 +490,15 @@ class FrontendData
     {
         $pool = $t->questions_count ?? $t->questions()->count();
         // У индивидуального теста к нему прикреплён пул, а студенту достаётся вариант по матрице
-        $count = $t->isIndividual() ? min($pool, max(1, $t->variantSize())) : $pool;
+        $count = $t->isAdaptive() ? $t->adaptiveCount() : ($t->isIndividual() ? min($pool, max(1, $t->variantSize())) : $pool);
         // Список тестов считается пачкой (testStats); одиночный тест — своими запросами
         $stats = $this->testStats[$t->id] ?? null;
         // По студенту — лучшая попытка: пересдачи не считаются новыми студентами и не тянут средний вниз
-        $best = $stats['best'] ?? $t->attempts()->where('status', '!=', 'in_progress')->selectRaw('user_id, max(percent) as best')->groupBy('user_id')->pluck('best');
+        $best = $stats['best'] ?? $t->attempts()->where('status', '!=', 'in_progress')
+            ->selectRaw('user_id, max(case when adaptive_level is null then percent else adaptive_score end) as best')->groupBy('user_id')->pluck('best');
         $submitted = $best->count();
         $students = $stats['students'] ?? $t->participants()->count();
-        $avg = $best->count() ? $best->avg() : null;
+        $avg = $best->avg();
         $openCount = $t->open_count ?? $t->questions()->where('type', 'open')->count();
 
         $statusLabel = match ($t->status) {

@@ -82,6 +82,7 @@ Route::middleware(['web', 'auth'])->group(function () {
     Route::middleware('role:student')->group(function () {
         Route::put('attempts/{attempt}', [AttemptController::class, 'update']);
         Route::post('attempts/{attempt}/submit', [AttemptController::class, 'submit']);
+        Route::post('attempts/{attempt}/finish', [AttemptController::class, 'finish'])->name('api.attempt.finish');
         Route::get('attempts/{attempt}/state', [AttemptController::class, 'state']);
         Route::post('attempts/{attempt}/summary', [UiController::class, 'attemptSummary'])->name('api.attempt.summary')->middleware('throttle:20,1,summary');
         // Прокторинг: уход со страницы теста и возвращение

@@ -54,6 +54,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/', fn () => redirect()->route('student.tests'));
         Route::get('tests', 'tests')->name('tests');
         Route::get('tests/{test}', 'start')->name('start');
+        Route::post('tests/{test}/levels/{level}', 'startLevel')->name('level.start')->whereIn('level', ['easy', 'medium', 'hard']);
         Route::get('test', 'test')->name('test');
         Route::get('result', 'result')->name('result');
         Route::get('results', 'results')->name('results');

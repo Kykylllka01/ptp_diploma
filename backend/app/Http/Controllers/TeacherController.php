@@ -105,12 +105,19 @@ class TeacherController extends Controller
     {
         $test = Test::where('code', $request->query('test'))->firstOrFail();
         $this->ownCourse($test);
-        $questions = $test->isIndividual() ? $test->questions->whereIn('id', $attempts->variant($test) ?? $test->questions->pluck('id'))->values() : null;
+        $questions = match (true) {
+            $test->isAdaptive() => $test->questions->where('difficulty', 'easy')
+                ->whereIn('status', $test->status === 'draft' ? ['pending', 'approved'] : ['approved'])
+                ->take($test->adaptiveCount())->values(),
+            $test->isIndividual() => $test->questions->whereIn('id', $attempts->variant($test) ?? $test->questions->pluck('id'))->values(),
+            default => null,
+        };
+        $title = $test->title.($test->isAdaptive() ? ' · Лёгкий уровень' : '');
 
         return view('student.test', [
-            'title' => 'Глазами студента: '.$test->title,
+            'title' => 'Глазами студента: '.$title,
             'script' => 'player',
-            'testTitle' => $test->title,
+            'testTitle' => $title,
             'appData' => ['me' => $this->ui->me(CurrentUser::teacher()), 'course' => CurrentUser::course()->title, 'mode' => 'preview',
                 'exitUrl' => route('teacher.test', $test)] + $data->attempt($test, null, $questions),
         ]);

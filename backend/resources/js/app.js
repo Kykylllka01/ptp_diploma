@@ -1196,7 +1196,17 @@
           if (b) {
             var code = b.getAttribute('data-fixp');
             if (code === 'pending') { b.disabled = true; A.api('POST', 'tests/' + test.id + '/bank/approve', {}).then(check); }
+            else if (code === 'adaptive_reduce') {
+              b.disabled = true;
+              A.api('PATCH', 'tests/' + test.id, { adaptive_count: Number(b.dataset.count) })
+                .then(function (r) {
+                  document.dispatchEvent(new CustomEvent('test-settings-changed', { detail: r }));
+                  check();
+                })
+                .catch(function () { b.disabled = false; });
+            }
             else if (code === 'groups' || code === 'dates') location.href = test.urls.settings + (code === 'groups' ? '#groups' : '#dates');
+            else if (code === 'adaptive_bank') location.href = test.urls.questions + '?add=1';
             else { sh.close(); location.href = test.urls.questions; }
           }
           if (e.target.closest('#pub-go')) go();
@@ -1206,11 +1216,13 @@
     function check() {
       A.api('POST', 'tests/' + test.id + '/publish', { check: true }).then(function (r) {
         var red = r.problems.some(function (p) { return p.level === 'red'; });
-        var FIX = { groups: 'Выбрать группу', pending: 'Одобрить все', dates: 'Изменить срок', questions: 'Добавить вопросы', criteria: 'Открыть вопросы', bank: 'Открыть вопросы' };
+        var FIX = { groups: 'Выбрать группу', pending: 'Одобрить все', dates: 'Изменить срок', questions: 'Добавить вопросы', criteria: 'Открыть вопросы', bank: 'Открыть вопросы', adaptive_bank: 'Пополнить банк' };
         s.body(r.problems.length ? r.problems.map(function (p) {
-          return '<div class="prob prob--' + p.level + '"><span class="rv-mark rv-mark--' + (p.level === 'red' ? 'no' : 'part') + '">' + (p.level === 'red' ? ic('close', 12, 3) : '!') + '</span>' +
+          return '<div class="prob prob--' + p.level + (p.code === 'adaptive_bank' ? ' prob--bank' : '') + '"><span class="rv-mark rv-mark--' + (p.level === 'red' ? 'no' : 'part') + '">' + (p.level === 'red' ? ic('close', 12, 3) : '!') + '</span>' +
             '<div class="grow"><b>' + esc(p.title) + '</b><span>' + esc(p.text) + '</span></div>' +
-            (FIX[p.code] ? '<button type="button" class="btn btn--xs ' + (p.level === 'red' ? 'btn--danger' : '') + '" data-fixp="' + p.code + '">' + FIX[p.code] + '</button>' : '') + '</div>';
+            (p.code === 'adaptive_bank' ? '<div class="prob__actions">' : '') +
+            (FIX[p.code] ? '<button type="button" class="btn btn--xs ' + (p.level === 'red' ? 'btn--danger' : '') + '" data-fixp="' + p.code + '">' + FIX[p.code] + '</button>' : '') +
+            (p.code === 'adaptive_bank' ? (p.availablePerLevel > 0 ? '<button type="button" class="btn btn--xs" data-fixp="adaptive_reduce" data-count="' + p.availablePerLevel + '">Сократить до ' + p.availablePerLevel + ' на каждом уровне</button>' : '') + '</div>' : '') + '</div>';
         }).join('') + (red ? '' : '<p class="hint">Жёлтые пометки не мешают публикации.</p>')
           : '<div class="okhero"><div class="okhero__icon">' + ic('check', 28, 2.4) + '</div><h3 class="h3" style="margin-top:12px">Всё готово</h3><p class="muted small" style="margin:6px 0 0">Студенты выбранных групп увидят тест' + (test.state === 'soon' ? ' в день открытия' : ' сразу') + '.</p></div>');
         s.$('#pub-go').disabled = red;
@@ -1294,11 +1306,22 @@
   }
 
   function topCard(a, teacher) {
+    var pending = a.autoGrade ? 'ИИ проверяет развёрнутые ответы' : 'Развёрнутые ответы ждут проверки';
+    var score = '<div class="bigscore" style="margin-top:6px">' + esc(a.points) + '<small>из ' + esc(a.maxPoints) + ' ' + A.plural(Math.round(Number(String(a.maxPoints).replace(',', '.'))), 'балла', 'баллов', 'баллов') + '</small></div>';
+    var badge = a.training ? '<span class="chip chip--violet mt-s">Тренировка — в журнал не идёт</span>'
+      : a.final ? '<span class="chip chip--green mt-s">' + ic('check', 12, 3) + 'Баллы в журнале</span>'
+      : '<span class="chip chip--gray mt-s">' + esc(pending) + '</span>';
+    if (a.adaptiveLevel) {
+      score = a.final ? '<div class="bigscore" style="margin-top:6px">' + esc(String(a.levelPercent).replace('.', ',')) + '%<small> за уровень</small></div>' : '';
+      badge = !a.final ? '<span class="chip chip--gray mt-s">Уровень на проверке</span>'
+        : a.adaptiveScore == null ? '<span class="chip chip--red mt-s">Уровень не пройден</span>'
+        : '<span class="chip chip--green mt-s">' + esc(a.adaptiveScore) + ' из 100 за уровень</span>';
+      if (a.adaptiveBestScore != null) {
+        badge += '<div class="small mt-s">Лучший балл за тест — ' + esc(a.adaptiveBestScore) + ' из 100</div>';
+      }
+    }
     return '<div class="glass review-top"><div class="grow"><div class="small muted">' + esc(a.label) + '</div>' +
-      '<div class="bigscore" style="margin-top:6px">' + esc(a.points) + '<small>из ' + esc(a.maxPoints) + ' ' + A.plural(Math.round(Number(String(a.maxPoints).replace(',', '.'))), 'балла', 'баллов', 'баллов') + '</small></div>' +
-      (a.training ? '<span class="chip chip--violet mt-s">Тренировка — в журнал не идёт</span>'
-        : a.final ? '<span class="chip chip--green mt-s">' + ic('check', 12, 3) + 'Баллы в журнале</span>'
-        : '<span class="chip chip--gray mt-s"><span class="spin spin--dark" style="width:10px;height:10px;border-width:2px"></span>ИИ проверяет развёрнутые ответы</span>') + '</div>' +
+      score + badge + '</div>' +
       (teacher && a.who ? '<div class="small" style="min-width:200px"><b>' + esc(a.who.name) + '</b><div class="muted xsmall">' + esc(a.who.email) + (a.who.group ? ' · ' + esc(a.who.group) : '') + '</div></div>' : '') +
       (a.total ? '<div class="minikpi minikpi--green"><b>' + a.right + '</b><span>верных из ' + a.total + '</span></div>' : '') +
       '<div class="minikpi"><b>' + a.minutes + ' мин</b><span>' + (a.limit ? 'из ' + a.limit : 'без лимита') + '</span></div></div>';

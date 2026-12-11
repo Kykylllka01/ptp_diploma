@@ -10,6 +10,7 @@ use App\Models\Group;
 use App\Models\Question;
 use App\Models\Test;
 use App\Models\User;
+use App\Services\JournalTransfer;
 use App\Services\Notifications;
 use App\Services\UiData;
 use App\Support\CurrentUser;
@@ -60,9 +61,26 @@ class UiController extends Controller
         [$tests, $groups] = $this->journalSelection($data);
         $sheets = [];
         foreach ($groups as $g) {
-            $rows = [array_merge(['ФИО'], $tests->map(fn ($t) => $t['title'].' ('.$t['max'].' б.)')->all())];
+            $headers = ['ФИО'];
+            foreach ($tests as $t) {
+                $headers[] = $t['title'].' ('.$t['max'].' б.)';
+                if ($t['adaptive']) {
+                    $headers[] = $t['title'].' · результат из 100';
+                    $headers[] = $t['title'].' · статус';
+                }
+            }
+            $rows = [$headers];
             foreach ($g['students'] as $s) {
-                $rows[] = array_merge([$s['name']], $tests->map(fn ($t) => isset($s['cells'][$t['id']]) ? (float) str_replace(',', '.', $s['cells'][$t['id']]['points']) : '')->all());
+                $row = [$s['name']];
+                foreach ($tests as $t) {
+                    $cell = $s['cells'][$t['id']] ?? null;
+                    $row[] = isset($cell['points']) ? (float) str_replace(',', '.', $cell['points']) : '';
+                    if ($t['adaptive']) {
+                        $row[] = $cell['score'] ?? '';
+                        $row[] = $cell ? ($cell['label'] ?? 'Зачтено') : (in_array($g['id'], $t['groups'], true) ? 'Не проходил' : 'Не назначен');
+                    }
+                }
+                $rows[] = $row;
             }
             $sheets[$g['name']] = $rows;
         }
@@ -89,7 +107,8 @@ class UiController extends Controller
     /** Отметка «перенесено в Модеус» для выбранных групп и тестов. */
     public function transferred(Request $request)
     {
-        $data = $request->validate(['groups' => 'required|array|min:1', 'groups.*' => 'integer', 'tests' => 'required|array|min:1', 'tests.*' => 'string|max:20']);
+        $data = $request->validate(['groups' => 'required|array|min:1', 'groups.*' => 'integer', 'tests' => 'required|array|min:1', 'tests.*' => 'string|max:20',
+            'snapshots' => 'sometimes|array', 'snapshots.*' => 'array', 'snapshots.*.*' => 'string|size:64']);
         $transferred = DB::transaction(function () use ($data) {
             $locked = Test::whereIn('code', $data['tests'])->where('user_id', CurrentUser::teacher()->id)
                 ->orderBy('id')->lockForUpdate()->get()->keyBy('code');
@@ -100,10 +119,16 @@ class UiController extends Controller
                 $test = $locked->get($row['id']);
                 $settings = $test->settings ?? [];
                 foreach ($groups as $group) {
+                    if ($test->isAdaptive()) {
+                        $snapshot = $row['transferSnapshots'][$group['id']];
+                        abort_if(isset($data['snapshots']) && ($data['snapshots'][$test->code][$group['id']] ?? null) !== $snapshot,
+                            409, 'Баллы изменились. Обновите журнал и повторите перенос.');
+                        $settings['transfer_snapshots'][$group['id']] = $snapshot;
+                    }
                     $settings['transferred'][(string) $group['id']] = $date;
                 }
                 $test->update(['settings' => $settings]);
-                $transferred[$test->code] = $settings['transferred'];
+                $transferred[$test->code] = JournalTransfer::currentMarks($test, $row['transferSnapshots']);
             }
 
             return $transferred;

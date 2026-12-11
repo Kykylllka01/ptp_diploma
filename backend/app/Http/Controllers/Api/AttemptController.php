@@ -118,6 +118,14 @@ class AttemptController extends Controller
         return ['status' => $attempt->status, 'final' => $attempt->status === 'confirmed'];
     }
 
+    public function finish(Attempt $attempt)
+    {
+        $this->authorizeOwner($attempt);
+        $this->attempts->finishAdaptive($attempt);
+
+        return ['redirect' => route('student.result', ['attempt' => $attempt->id])];
+    }
+
     private function rules(): array
     {
         return [

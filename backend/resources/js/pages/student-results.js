@@ -15,7 +15,7 @@
         (list.length ? list.map(function (a) {
           return '<a class="res-row" href="' + esc(a.url) + '"><span class="res-row__icon" style="background:' + a.cover.bg + ';color:' + a.cover.ink + '">' + ic('doc', 20) + '</span>' +
             '<span class="grow"><b style="display:block">' + esc(a.title) + '</b><span class="xsmall muted">' + esc(a.date) + '</span></span>' +
-            (a.checking ? '<span style="text-align:right"><b>…</b><span class="xsmall" style="display:block;color:#B86A00;font-weight:600">проверяется, 1–2 мин</span></span>'
+            (a.checking ? '<span style="text-align:right"><b>…</b><span class="xsmall" style="display:block;color:#B86A00;font-weight:600">' + (a.adaptiveLevel ? 'Уровень на проверке' : 'проверяется, 1–2 мин') + '</span></span>'
               : '<span style="text-align:right"><b>' + esc(a.score) + '</b><span class="xsmall muted" style="display:block">' + a.percent + ' %</span></span>') + ic('chev', 16) + '</a>';
         }).join('') : '<p class="muted small" style="padding:0 16px 18px;margin:0">Сданных попыток пока нет. Пройдите тест в разделе <a href="/student/tests">Мои тесты</a>.</p>') + '</div>' +
       '<div class="glass glass--pad"><h2 class="h3">Что повторить</h2><div class="xsmall muted" style="margin:4px 0 10px">Темы, где вы набрали меньше всего баллов</div>' +

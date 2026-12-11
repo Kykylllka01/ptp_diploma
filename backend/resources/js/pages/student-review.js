@@ -24,9 +24,9 @@
   }
 
   function render() {
-    A.$('#app').innerHTML = A.reviewTop(a, false) + summaryHtml() +
+    A.$('#app').innerHTML = (M.adaptive ? '' : A.reviewTop(a, false)) + summaryHtml() +
       (a.open ? '<div class="row mt-l">' + A.reviewTabs(a.items, filter) + '</div><div class="mt">' + A.reviewItems(a.items, filter, false) + '</div>'
-        : '<div class="glass glass--pad mt"><p class="small" style="margin:0">' + esc(a.note) + '</p></div>');
+        : (M.adaptive && !a.final ? '' : '<div class="glass glass--pad mt"><p class="small" style="margin:0">' + esc(a.note) + '</p></div>'));
   }
 
   function loadSummary() {
@@ -53,6 +53,25 @@
     var b = e.target.closest('[data-rf]');
     if (b) { filter = b.getAttribute('data-rf'); A.keepFocus(render); }
   });
+  var finish = A.$('#finish-adaptive');
+  if (finish) {
+    finish.addEventListener('click', async function () {
+      var confirmed = await A.confirm({
+        title: 'Завершить тест?',
+        text: 'В журнале останется заработанный балл. Продолжить со следующего уровня уже не получится.',
+        ok: 'Завершить тест',
+        cancel: 'Вернуться',
+      });
+      if (!confirmed) return;
+      finish.disabled = true;
+      try {
+        var result = await A.api('POST', 'attempts/' + a.id + '/finish', {});
+        location.assign(result.redirect);
+      } catch {
+        finish.disabled = false;
+      }
+    });
+  }
   render();
   loadSummary();
   waitFinal();
